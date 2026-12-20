@@ -33,7 +33,8 @@ procedure TConfigGeneratorTests.Setup;
 var
   TempDir: string;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'UniWampTest');
+  TempDir := TPath.Combine(TPath.GetTempPath,
+    'UniWampTest-' + Copy(StringReplace(TGuid.NewGuid.ToString, '-', '', [rfReplaceAll]), 2, 16));
   if not TDirectory.Exists(TempDir) then
     TDirectory.CreateDirectory(TempDir);
 

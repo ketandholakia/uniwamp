@@ -230,6 +230,10 @@ begin
   PopulateProtocolAndDirection;
   CreateFreeFileSyncControls;
 
+  FDryRunCheck.Enabled := False;
+  FDryRunCheck.Hint := SYNC_DRY_RUN_DISABLED_MESSAGE;
+  FDryRunCheck.Caption := 'Dry run by default (disabled)';
+
   UpdateProtocolState;
   ClearEditor;
 end;
@@ -248,7 +252,7 @@ begin
   Result.Port := 22;
   Result.PassiveMode := True;
   Result.IgnoreCertErrors := False;
-  Result.DryRunByDefault := True;
+  Result.DryRunByDefault := False;
 end;
 
 procedure TSyncProfilesForm.LoadProfilesFromConfig;

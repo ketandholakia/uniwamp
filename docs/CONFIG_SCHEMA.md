@@ -98,7 +98,7 @@ Each item includes:
 - `localPath`
 - `workingDirectory`
 - `deleteEnabled`
-- `dryRunByDefault`
+- `dryRunByDefault` (preserved legacy flag; dry run is disabled and the value is ignored at execution; real sync always asks for confirmation)
 - `excludes`
 
 Sync profiles may point at a named connection profile or carry inline connection fields for compatibility with older layouts.

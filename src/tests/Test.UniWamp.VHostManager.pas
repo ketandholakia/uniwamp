@@ -26,7 +26,8 @@ uses
   Core.UniWamp.Paths,
   Core.UniWamp.TemplateRenderer,
   Core.UniWamp.Types,
-  Core.UniWamp.VHostManager;
+  Core.UniWamp.VHostManager,
+  UniWamp.TestIsolation;
 
 function SetProcessEnvironmentVariable(const Name, Value: string): Boolean;
   stdcall; external 'kernel32.dll' name 'SetEnvironmentVariableW';
@@ -139,6 +140,7 @@ begin
     HostsPath := TPath.Combine(RootDir, 'hosts-dir');
     TDirectory.CreateDirectory(HostsPath);
     OldHostsFile := GetEnvironmentVariable('UNIWAMP_HOSTS_FILE');
+    Assert.IsTrue(OldHostsFile <> '', 'BR01: UNIWAMP_HOSTS_FILE must be set by the isolation fixture; refusing to run against the real hosts file.');
     SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', HostsPath);
     try
       Paths := BuildPaths(RootDir);
@@ -169,10 +171,7 @@ begin
         Config.Free;
       end;
     finally
-      if OldHostsFile <> '' then
-        SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', OldHostsFile)
-      else
-        SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', '');
+      SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', OldHostsFile);
     end;
   finally
     if TDirectory.Exists(RootDir) then
@@ -196,6 +195,7 @@ begin
   try
     HostsFile := TPath.Combine(RootDir, 'hosts.txt');
     OldHostsFile := GetEnvironmentVariable('UNIWAMP_HOSTS_FILE');
+    Assert.IsTrue(OldHostsFile <> '', 'BR01: UNIWAMP_HOSTS_FILE must be set by the isolation fixture; refusing to run against the real hosts file.');
     SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', HostsFile);
     try
       Paths := BuildPaths(RootDir);
@@ -231,10 +231,7 @@ begin
         Config.Free;
       end;
     finally
-      if OldHostsFile <> '' then
-        SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', OldHostsFile)
-      else
-        SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', '');
+      SetProcessEnvironmentVariable('UNIWAMP_HOSTS_FILE', OldHostsFile);
     end;
   finally
     if TDirectory.Exists(RootDir) then

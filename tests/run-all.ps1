@@ -13,6 +13,21 @@ try {
 
     & cmd.exe /c test.bat
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $runner = Join-Path $Root 'src\tests\UniWampTests.exe'
+    $selfTests = @(
+      @{ Args = @('--self-test-failed-assertion'); Expected = 1 },
+      @{ Args = @('--self-test-test-exception'); Expected = 1 },
+      @{ Args = @('--self-test-runner-exception'); Expected = 2 },
+      @{ Args = @('--self-test-zero-tests'); Expected = 3 },
+      @{ Args = @('--self-test-zero-tests', '--allow-zero-tests'); Expected = 0 }
+    )
+    foreach ($case in $selfTests) {
+      & $runner @($case.Args) | Out-Null
+      if ($LASTEXITCODE -ne $case.Expected) {
+        throw ("Runner self-test '{0}' returned {1}, expected {2}." -f ($case.Args -join ' '), $LASTEXITCODE, $case.Expected)
+      }
+    }
   }
   finally {
     Pop-Location
@@ -33,6 +48,12 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     & .\ProcessHarness.exe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    & cmd.exe /c build-regtest.bat
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    & .\RegTest.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   }
   finally {

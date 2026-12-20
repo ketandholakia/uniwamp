@@ -34,7 +34,8 @@ procedure TMariaDbAuthTests.Setup;
 var
   TempDir: string;
 begin
-  TempDir := TPath.Combine(TPath.GetTempPath, 'UniWampMariaDbAuthTests');
+  TempDir := TPath.Combine(TPath.GetTempPath,
+    'UniWampMariaDbAuthTests-' + Copy(StringReplace(TGuid.NewGuid.ToString, '-', '', [rfReplaceAll]), 2, 16));
   if TDirectory.Exists(TempDir) then
     TDirectory.Delete(TempDir, True);
   TDirectory.CreateDirectory(TempDir);

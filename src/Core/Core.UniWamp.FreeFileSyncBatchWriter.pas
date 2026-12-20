@@ -8,7 +8,6 @@ uses
   System.Classes,
   System.IOUtils,
   System.Generics.Collections,
-  System.NetEncoding,
   Core.UniWamp.Config,
   Core.UniWamp.SyncTypes;
 
@@ -18,7 +17,6 @@ type
     LocalPath: string;      // Full local directory path
     RemotePath: string;     // POSIX-style remote path (e.g. /home/user/public_html)
     Credentials: TSyncCredentials;
-    Password: string;       // sync password, used for GUI pass64 URLs
     Direction: string;      // 'upload' | 'download'
     SyncVariant: string;    // 'update' | 'mirror' | 'twoway'  (default: 'update')
     DeleteEnabled: Boolean;
@@ -29,10 +27,13 @@ type
   TFreeFileSyncBatchWriter = class
   private
     class function BuildRemoteUrl(const Credentials: TSyncCredentials;
-      const RemotePath, Password: string): string; static;
+      const RemotePath: string): string; static;
+    class function BuildRemoteSideXml(const Spec: TFreeFileSyncJobSpec): string; static;
     class function BuildExcludeBlock(const Excludes: TArray<string>): string; static;
     class function EscapeXml(const Value: string): string; static;
     class function QuoteForXml(const Path: string): string; static;
+    class function UrlEncodeText(const Value: string; AllowSlash: Boolean): string; static;
+    class procedure WriteNewFileExclusive(const FilePath, Content: string); static;
   public
     // Writes an .ffs_gui file (opens the FreeFileSync GUI) to GuiFilePath.
     class procedure WriteGuiFile(const Spec: TFreeFileSyncJobSpec;
@@ -44,6 +45,11 @@ type
 
     // Resolves the FreeFileSync executable, searching bundled location then system.
     class function ResolveFreeFileSyncExe(const FreeFileSyncDir: string): string; static;
+
+    // Counts legacy (pre-BR02) job files in Directory. Legacy files are every
+    // *.ffs_gui / *.ffs_batch whose name does not carry the per-execution GUID
+    // suffix used by current UniWamp. Their contents are never read or logged.
+    class function CountLegacyCredentialJobFiles(const Directory: string): Integer; static;
   end;
 
 implementation
@@ -63,39 +69,154 @@ begin
   Result := EscapeXml(Path);
 end;
 
+class function TFreeFileSyncBatchWriter.UrlEncodeText(const Value: string;
+  AllowSlash: Boolean): string;
+const
+  HexDigits: array[0..15] of Char = '0123456789ABCDEF';
+var
+  Bytes: TBytes;
+  B: Byte;
+  I: Integer;
+  IsUnreserved: Boolean;
+begin
+  Result := '';
+  Bytes := TEncoding.UTF8.GetBytes(Value);
+  for I := 0 to High(Bytes) do
+  begin
+    B := Bytes[I];
+    IsUnreserved :=
+      ((B >= Ord('A')) and (B <= Ord('Z'))) or
+      ((B >= Ord('a')) and (B <= Ord('z'))) or
+      ((B >= Ord('0')) and (B <= Ord('9'))) or
+      (B = Ord('-')) or (B = Ord('.')) or (B = Ord('_')) or (B = Ord('~')) or
+      (AllowSlash and (B = Ord('/')));
+    if IsUnreserved then
+      Result := Result + Char(B)
+    else
+      Result := Result + '%' + HexDigits[B shr 4] + HexDigits[B and $0F];
+  end;
+end;
+
+function IsValidFtpHostText(const Host: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := Host <> '';
+  if not Result then
+    Exit;
+  for I := 1 to Length(Host) do
+    if not CharInSet(Host[I], ['A'..'Z', 'a'..'z', '0'..'9', '.', '-', '_', ':', '[', ']']) then
+      Exit(False);
+end;
+
+function IsGuid36Text(const Value: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if Length(Value) <> 36 then
+    Exit;
+  if (Value[9] <> '-') or (Value[14] <> '-') or (Value[19] <> '-') or (Value[24] <> '-') then
+    Exit;
+  for I := 1 to 36 do
+  begin
+    if (I = 9) or (I = 14) or (I = 19) or (I = 24) then
+      Continue;
+    if not CharInSet(Value[I], ['0'..'9', 'a'..'f', 'A'..'F']) then
+      Exit;
+  end;
+  Result := True;
+end;
+
 class function TFreeFileSyncBatchWriter.BuildRemoteUrl(const Credentials: TSyncCredentials;
-  const RemotePath, Password: string): string;
+  const RemotePath: string): string;
 var
   Protocol: string;
   UserPart: string;
   HostPart: string;
   PathPart: string;
-  PasswordPart: string;
 begin
   Protocol := LowerCase(Trim(Credentials.Protocol));
-  if (Protocol <> 'ftp') and (Protocol <> 'ftps') and (Protocol <> 'sftp') then
-    Protocol := 'ftp';
-
   if Protocol = 'ftps' then
-    Protocol := 'ftp';
+    raise EFreeFileSyncTransportError.Create(
+      'FTPS synchronization is not supported: UniWamp will not downgrade FTPS to plain FTP. Synchronization was not started.');
+  if Protocol = 'sftp' then
+    raise EFreeFileSyncTransportError.Create(
+      'SFTP synchronization is not supported in generated FreeFileSync jobs: host-key verification and private-key configuration cannot be represented safely. Synchronization was not started.');
+  if Protocol <> 'ftp' then
+    raise EFreeFileSyncTransportError.CreateFmt(
+      'Unsupported sync transport "%s". Synchronization was not started.', [Credentials.Protocol]);
+  if Trim(Credentials.Host) = '' then
+    raise EFreeFileSyncTransportError.Create(
+      'FTP host is empty. Synchronization was not started.');
+  if not IsValidFtpHostText(Trim(Credentials.Host)) then
+    raise EFreeFileSyncTransportError.Create(
+      'FTP host contains invalid characters. Synchronization was not started.');
+  if (Credentials.Port < 0) or (Credentials.Port > 65535) then
+    raise EFreeFileSyncTransportError.Create(
+      'FTP port is outside the valid range (0-65535). Synchronization was not started.');
 
   UserPart := '';
   if Trim(Credentials.Username) <> '' then
-    UserPart := EscapeXml(Credentials.Username) + '@';
+    UserPart := UrlEncodeText(Trim(Credentials.Username), False) + '@';
 
-  HostPart := EscapeXml(Trim(Credentials.Host));
+  HostPart := Trim(Credentials.Host);
   if Credentials.Port > 0 then
     HostPart := HostPart + ':' + IntToStr(Credentials.Port);
 
   PathPart := Trim(StringReplace(RemotePath, '\', '/', [rfReplaceAll]));
-  if (PathPart <> '') and not PathPart.StartsWith('/') then
+  if (PathPart <> '') and (PathPart[1] <> '/') then
     PathPart := '/' + PathPart;
+  PathPart := UrlEncodeText(PathPart, True);
 
-  PasswordPart := '';
-  if Trim(Password) <> '' then
-    PasswordPart := '|pass64=' + TNetEncoding.Base64.Encode(Trim(Password));
+  Result := Protocol + '://' + UserPart + HostPart + PathPart;
+end;
 
-  Result := Protocol + '://' + UserPart + HostPart + PathPart + PasswordPart;
+class function TFreeFileSyncBatchWriter.BuildRemoteSideXml(
+  const Spec: TFreeFileSyncJobSpec): string;
+var
+  Protocol: string;
+begin
+  Protocol := LowerCase(Trim(Spec.Credentials.Protocol));
+  if (Protocol = '') or (Protocol = 'local') then
+    Result := QuoteForXml(Trim(Spec.RemotePath))
+  else
+    Result := QuoteForXml(BuildRemoteUrl(Spec.Credentials, Spec.RemotePath));
+end;
+
+class procedure TFreeFileSyncBatchWriter.WriteNewFileExclusive(const FilePath,
+  Content: string);
+var
+  Handle: THandle;
+  Stream: THandleStream;
+  Bytes: TBytes;
+  ErrorCode: DWORD;
+begin
+  TDirectory.CreateDirectory(ExtractFileDir(FilePath));
+  Handle := CreateFile(PChar(FilePath), GENERIC_WRITE, 0, nil, CREATE_NEW,
+    FILE_ATTRIBUTE_NORMAL, 0);
+  if Handle = INVALID_HANDLE_VALUE then
+  begin
+    ErrorCode := GetLastError;
+    raise Exception.CreateFmt(
+      'Refusing to overwrite or create sync job file (%s): %s',
+      [FilePath, SysErrorMessage(ErrorCode)]);
+  end;
+  try
+    Stream := THandleStream.Create(Handle);
+    try
+      Bytes := TEncoding.UTF8.GetBytes(Content);
+      if Length(Bytes) > 0 then
+        Stream.WriteBuffer(Bytes[0], Length(Bytes));
+    finally
+      Stream.Free;
+    end;
+  except
+    CloseHandle(Handle);
+    DeleteFile(FilePath);
+    raise;
+  end;
+  CloseHandle(Handle);
 end;
 
 class function TFreeFileSyncBatchWriter.BuildExcludeBlock(
@@ -135,21 +256,21 @@ var
   LeftPath: string;
   RightPath: string;
   ExcludeBlock: string;
-  RemoteUrl: string;
+  RemoteValue: string;
   VariantStr: string;
 begin
-  RemoteUrl := BuildRemoteUrl(Spec.Credentials, Spec.RemotePath, Spec.Password);
+  RemoteValue := BuildRemoteSideXml(Spec);
   ExcludeBlock := BuildExcludeBlock(Spec.Excludes);
 
   if SameText(Spec.Direction, 'download') then
   begin
-    LeftPath  := RemoteUrl;
+    LeftPath  := RemoteValue;
     RightPath := QuoteForXml(Spec.LocalPath);
   end
   else
   begin
     LeftPath  := QuoteForXml(Spec.LocalPath);
-    RightPath := RemoteUrl;
+    RightPath := RemoteValue;
   end;
 
   VariantStr := LowerCase(Trim(Spec.SyncVariant));
@@ -223,8 +344,7 @@ begin
     SB.AppendLine('    <GridViewType>Action</GridViewType>');
     SB.AppendLine('</FreeFileSync>');
 
-    TDirectory.CreateDirectory(ExtractFileDir(GuiFilePath));
-    TFile.WriteAllText(GuiFilePath, SB.ToString, TEncoding.UTF8);
+    WriteNewFileExclusive(GuiFilePath, SB.ToString);
   finally
     SB.Free;
   end;
@@ -237,21 +357,21 @@ var
   LeftPath: string;
   RightPath: string;
   ExcludeBlock: string;
-  RemoteUrl: string;
+  RemoteValue: string;
   VariantStr: string;
 begin
-  RemoteUrl := BuildRemoteUrl(Spec.Credentials, Spec.RemotePath, Spec.Password);
+  RemoteValue := BuildRemoteSideXml(Spec);
   ExcludeBlock := BuildExcludeBlock(Spec.Excludes);
 
   if SameText(Spec.Direction, 'download') then
   begin
-    LeftPath  := RemoteUrl;
+    LeftPath  := RemoteValue;
     RightPath := QuoteForXml(Spec.LocalPath);
   end
   else
   begin
     LeftPath  := QuoteForXml(Spec.LocalPath);
-    RightPath := RemoteUrl;
+    RightPath := RemoteValue;
   end;
 
   VariantStr := LowerCase(Trim(Spec.SyncVariant));
@@ -331,8 +451,7 @@ begin
     SB.AppendLine('    <EmailNotification Condition="Always"/>');
     SB.AppendLine('</FreeFileSync>');
 
-    TDirectory.CreateDirectory(ExtractFileDir(BatchFilePath));
-    TFile.WriteAllText(BatchFilePath, SB.ToString, TEncoding.UTF8);
+    WriteNewFileExclusive(BatchFilePath, SB.ToString);
   finally
     SB.Free;
   end;
@@ -385,6 +504,41 @@ begin
   end;
 
   Result := '';
+end;
+
+class function TFreeFileSyncBatchWriter.CountLegacyCredentialJobFiles(
+  const Directory: string): Integer;
+var
+  Files: TArray<string>;
+  FileName: string;
+  Ext: string;
+  Base: string;
+  GuidPart: string;
+begin
+  Result := 0;
+  if (Directory = '') or not TDirectory.Exists(Directory) then
+    Exit;
+  try
+    Files := TDirectory.GetFiles(Directory, '*.ffs_*');
+  except
+    on E: Exception do
+      Exit;
+  end;
+  for FileName in Files do
+  begin
+    Ext := LowerCase(ExtractFileExt(FileName));
+    if (Ext <> '.ffs_gui') and (Ext <> '.ffs_batch') then
+      Continue;
+    Base := ChangeFileExt(ExtractFileName(FileName), '');
+    GuidPart := '';
+    if (Length(Base) >= 38) and (Base[Length(Base)] = '}') and (Base[Length(Base) - 37] = '{') then
+      GuidPart := Copy(Base, Length(Base) - 36, 36)
+    else if Length(Base) >= 36 then
+      GuidPart := Copy(Base, Length(Base) - 35, 36);
+    if IsGuid36Text(GuidPart) then
+      Continue; // current per-execution GUID file, not legacy
+    Inc(Result);
+  end;
 end;
 
 end.

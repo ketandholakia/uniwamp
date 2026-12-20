@@ -22,7 +22,43 @@ uses
   Core.UniWamp.MariaDbAuth,
   Core.UniWamp.Secrets,
   Core.UniWamp.Types,
-  Ui.UniWamp.MainForm;
+  Ui.UniWamp.MainForm,
+  UniWamp.TestIsolation;
+
+var
+  HarnessIsolation: TTestIsolation;
+  DefaultHostsFile: string;
+
+function ReadFileBytes(const FileName: string): TBytes;
+begin
+  if FileExists(FileName) then
+    Result := TFile.ReadAllBytes(FileName)
+  else
+    SetLength(Result, 0);
+end;
+
+function BytesEqual(const A, B: TBytes): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(A) = Length(B);
+  if Result then
+    for I := 0 to High(A) do
+      if A[I] <> B[I] then
+        Exit(False);
+end;
+
+function SystemHostsFilePath: string;
+begin
+  Result := TPath.Combine(GetEnvironmentVariable('SystemRoot'), 'System32\drivers\etc\hosts');
+end;
+
+procedure RestoreDefaultHostsOverride;
+begin
+  if DefaultHostsFile = '' then
+    raise Exception.Create('Default isolated hosts file must be initialized');
+  SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', PChar(DefaultHostsFile));
+end;
 
 procedure Fail(const MessageText: string);
 begin
@@ -236,7 +272,7 @@ begin
   CmdExe := 'C:\Windows\System32\cmd.exe';
   StartResult := TProcessManager.StartDetached(
     CmdExe,
-    '/c "ping 127.0.0.1 -n 30 >nul"',
+    '/c "ping 127.0.0.1 -n 8 >nul"',
     ExtractFileDir(CmdExe));
   AssertTrue(StartResult.Success, 'Live process should start');
   AssertTrue(TProcessManager.IsRunning(StartResult.ProcessId), 'Live process should be running before stop');
@@ -300,7 +336,7 @@ begin
       Config.SetDefaults(Paths);
       FakeApacheExe := TPath.Combine(Paths.ApacheBinDir, 'httpd.exe');
       TFile.Copy('C:\Windows\System32\cmd.exe', FakeApacheExe, True);
-      StartResult := TProcessManager.StartDetached(FakeApacheExe, '/c "ping 127.0.0.1 -n 30 >nul"', Paths.ApacheBinDir);
+      StartResult := TProcessManager.StartDetached(FakeApacheExe, '/c "ping 127.0.0.1 -n 8 >nul"', Paths.ApacheBinDir);
       AssertTrue(StartResult.Success, 'Test helper process should start');
       PidFile := TPath.Combine(Paths.LogsDir, 'httpd.pid');
       TFile.WriteAllText(PidFile, StartResult.ProcessId.ToString, TEncoding.UTF8);
@@ -346,7 +382,7 @@ begin
       Config.SetDefaults(Paths);
       FakeMariaDbExe := TPath.Combine(Paths.MariaDbBinDir, 'mariadbd.exe');
       TFile.Copy('C:\Windows\System32\cmd.exe', FakeMariaDbExe, True);
-      StartResult := TProcessManager.StartDetached(FakeMariaDbExe, '/c "ping 127.0.0.1 -n 30 >nul"', Paths.MariaDbBinDir);
+      StartResult := TProcessManager.StartDetached(FakeMariaDbExe, '/c "ping 127.0.0.1 -n 8 >nul"', Paths.MariaDbBinDir);
       AssertTrue(StartResult.Success, 'Test helper process should start');
       PidFile := TPath.Combine(Paths.LogsDir, 'mariadb.pid');
       TFile.WriteAllText(PidFile, StartResult.ProcessId.ToString, TEncoding.UTF8);
@@ -395,7 +431,7 @@ begin
     TFile.WriteAllText(Paths.ApacheHttpdConfFile, 'ServerName localhost', TEncoding.UTF8);
     FakeApacheExe := TPath.Combine(Paths.ApacheBinDir, 'httpd.exe');
     TFile.Copy('C:\Windows\System32\cmd.exe', FakeApacheExe, True);
-    StartResult := TProcessManager.StartDetached(FakeApacheExe, '/c "ping 127.0.0.1 -n 30 >nul"', Paths.ApacheBinDir);
+    StartResult := TProcessManager.StartDetached(FakeApacheExe, '/c "ping 127.0.0.1 -n 8 >nul"', Paths.ApacheBinDir);
     AssertTrue(StartResult.Success, 'Test helper process should start');
     PidFile := TPath.Combine(Paths.LogsDir, 'httpd.pid');
     TFile.WriteAllText(PidFile, StartResult.ProcessId.ToString, TEncoding.UTF8);
@@ -451,7 +487,7 @@ begin
     TFile.WriteAllText(TPath.Combine(Paths.GeneratedConfigDir, 'mariadb.ini'), 'port=3307', TEncoding.UTF8);
     FakeMariaDbExe := TPath.Combine(Paths.MariaDbBinDir, 'mariadbd.exe');
     TFile.Copy('C:\Windows\System32\cmd.exe', FakeMariaDbExe, True);
-    StartResult := TProcessManager.StartDetached(FakeMariaDbExe, '/c "ping 127.0.0.1 -n 30 >nul"', Paths.MariaDbBinDir);
+    StartResult := TProcessManager.StartDetached(FakeMariaDbExe, '/c "ping 127.0.0.1 -n 8 >nul"', Paths.MariaDbBinDir);
     AssertTrue(StartResult.Success, 'Test helper process should start');
     PidFile := TPath.Combine(Paths.LogsDir, 'mariadb.pid');
     TFile.WriteAllText(PidFile, StartResult.ProcessId.ToString, TEncoding.UTF8);
@@ -605,7 +641,7 @@ begin
       end;
     finally
       Config.Free;
-      SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', nil);
+      RestoreDefaultHostsOverride;
     end;
   finally
     TDirectory.Delete(RootDir, True);
@@ -647,7 +683,7 @@ begin
       end;
     finally
       Config.Free;
-      SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', nil);
+      RestoreDefaultHostsOverride;
     end;
   finally
     TDirectory.Delete(RootDir, True);
@@ -695,7 +731,7 @@ begin
       end;
     finally
       Config.Free;
-      SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', nil);
+      RestoreDefaultHostsOverride;
     end;
   finally
     TDirectory.Delete(RootDir, True);
@@ -748,7 +784,7 @@ begin
       end;
     finally
       Config.Free;
-      SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', nil);
+      RestoreDefaultHostsOverride;
     end;
   finally
     TDirectory.Delete(RootDir, True);
@@ -1302,7 +1338,7 @@ begin
     TDirectory.CreateDirectory(FakeApacheDir);
     FakeApacheExe := TPath.Combine(FakeApacheDir, 'httpd.exe');
     TFile.Copy('C:\Windows\System32\cmd.exe', FakeApacheExe, True);
-    StartResult := TProcessManager.StartDetached(FakeApacheExe, '/c "ping 127.0.0.1 -n 30 >nul"', FakeApacheDir);
+    StartResult := TProcessManager.StartDetached(FakeApacheExe, '/c "ping 127.0.0.1 -n 8 >nul"', FakeApacheDir);
     AssertTrue(StartResult.Success, 'The unrelated httpd.exe helper should start');
 
     Config := TUniWampConfig.Create;
@@ -1628,7 +1664,7 @@ begin
       end;
     finally
       Config.Free;
-      SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', nil);
+      RestoreDefaultHostsOverride;
     end;
   finally
     TDirectory.Delete(RootDir, True);
@@ -2969,9 +3005,35 @@ begin
     'MariaDB script execution should reference a SQL file instead of embedding the SQL text in the command line');
 end;
 
+var
+  SystemHostsBefore, SystemHostsAfter: TBytes;
+  RealTempDir, SentinelPath, FixtureRoot, SentinelToken, SentinelText: string;
+  SentinelBefore, SentinelAfter: TBytes;
+  CleanupFailure: string;
 begin
+  HarnessIsolation := nil;
+  CleanupFailure := '';
+  SentinelToken := TGuid.NewGuid.ToString;
+  SentinelToken := StringReplace(SentinelToken, '{', '', [rfReplaceAll]);
+  SentinelToken := StringReplace(SentinelToken, '}', '', [rfReplaceAll]);
+  RealTempDir := TPath.GetTempPath;
+  SentinelPath := TPath.Combine(RealTempDir, 'UniWamp-br01-sentinel-' + SentinelToken + '.txt');
+  SentinelText := 'BR01 external sentinel; must survive the fixture lifecycle unchanged.';
+  TFile.WriteAllText(SentinelPath, SentinelText, TEncoding.UTF8);
+  SentinelBefore := ReadFileBytes(SentinelPath);
   try
-    TestMissingExecutable;
+    try
+    HarnessIsolation := TTestIsolation.Create('PH', RealTempDir);
+    FixtureRoot := HarnessIsolation.RootDir;
+    try
+      try
+      HarnessIsolation.ApplyTempOverride;
+      DefaultHostsFile := HarnessIsolation.CreateHostsFile('127.0.0.1 localhost' + sLineBreak);
+      HarnessIsolation.ApplyHostsOverride(DefaultHostsFile);
+      HarnessIsolation.ApplyLocalAppDataOverride;
+      SystemHostsBefore := ReadFileBytes(SystemHostsFilePath);
+
+      TestMissingExecutable;
     TestTimeout;
     TestNonZeroExitCode;
     TestDetachedStartMissingExecutable;
@@ -3020,6 +3082,7 @@ begin
   TestConfigEditorHintsDescribeGeneratedConfigTargets;
   TestCopyActionHintsUseConsistentClipboardLanguage;
   TestStatusBarHintExplainsMariaDbAttention;
+  TestPreferredTextEditorExecutablePrefersEnvironmentOverride;
   TestPreferredTerminalExecutableChoosesCmderThenWtThenCmd;
   TestDescribeTerminalLaunchModeMapsExecutableNames;
   TestVHostFilterHintMakesTheClearActionExplicit;
@@ -3060,11 +3123,39 @@ begin
   TestCreateUpdateRollbackSnapshotRejectsMissingStagingDir;
   TestCreateUpdateRollbackSnapshotRejectsEmptySnapshotName;
   TestMariaDbRootPasswordRequiresRunningService;
-  Writeln('Process harness passed.');
+
+      SystemHostsAfter := ReadFileBytes(SystemHostsFilePath);
+      AssertTrue(BytesEqual(SystemHostsBefore, SystemHostsAfter),
+        'Real system hosts file must remain unchanged during the harness run');
+    finally
+      try
+        HarnessIsolation.Cleanup;
+      except
+        on E: Exception do
+          CleanupFailure := E.ClassName + ': ' + E.Message;
+      end;
+    end;
+    AssertTrue(TFile.Exists(SentinelPath), 'External sentinel must survive fixture cleanup');
+    SentinelAfter := ReadFileBytes(SentinelPath);
+    AssertTrue(BytesEqual(SentinelBefore, SentinelAfter),
+      'External sentinel content must be unchanged after fixture cleanup');
+    AssertTrue(not TDirectory.Exists(FixtureRoot), 'Fixture root must be removed by cleanup');
+    if CleanupFailure <> '' then
+      raise Exception.Create('Isolation cleanup failed: ' + CleanupFailure);
+    Writeln('Process harness passed.');
+    finally
+      FreeAndNil(HarnessIsolation);
+    end;
+    finally
+      if TFile.Exists(SentinelPath) then
+        TFile.Delete(SentinelPath);
+    end;
   except
     on E: Exception do
     begin
       Writeln(E.ClassName + ': ' + E.Message);
+      if CleanupFailure <> '' then
+        Writeln('Isolation cleanup failed: ' + CleanupFailure);
       Halt(1);
     end;
   end;

@@ -23,13 +23,15 @@ type
   private
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
+    FHostsFilePathOverride: string;
   private
     procedure EnsureVHostStarterPage(const ServerName, DocumentRoot: string);
     function BuildManagedSslDir(const ServerName: string): string;
     function IsPathUnderRoot(const CandidatePath, RootPath: string): Boolean;
     procedure DeleteManagedSslFileIfOwned(const FileName, ManagedDir: string);
   public
-    constructor Create(const Paths: TAppPaths; Config: TUniWampConfig);
+    constructor Create(const Paths: TAppPaths; Config: TUniWampConfig;
+      const AHostsFilePathOverride: string = '');
     function AddVHost(const ServerName, DocumentRoot, ServerAliases: string; EnableSsl: Boolean): TRuntimeActionResult;
     function UpdateVHost(const OldServerName, NewServerName, DocumentRoot,
       ServerAliases: string; EnableSsl: Boolean): TRuntimeActionResult;
@@ -101,11 +103,13 @@ begin
   end;
 end;
 
-constructor TVHostManager.Create(const Paths: TAppPaths; Config: TUniWampConfig);
+constructor TVHostManager.Create(const Paths: TAppPaths; Config: TUniWampConfig;
+  const AHostsFilePathOverride: string);
 begin
   inherited Create;
   FPaths := Paths;
   FConfig := Config;
+  FHostsFilePathOverride := AHostsFilePathOverride;
 end;
 
 function TVHostManager.AddVHost(const ServerName, DocumentRoot, ServerAliases: string;
@@ -166,7 +170,7 @@ begin
   finally
     ConfigGenerator.Free;
   end;
-  HostsFileService := THostsFileService.Create(FPaths, FConfig);
+  HostsFileService := THostsFileService.Create(FPaths, FConfig, FHostsFilePathOverride);
   try
     if HostsFileService.SyncHostsFile(HostsError) then
     begin
@@ -314,7 +318,7 @@ begin
     ConfigGenerator.Free;
   end;
 
-  HostsFileService := THostsFileService.Create(FPaths, FConfig);
+  HostsFileService := THostsFileService.Create(FPaths, FConfig, FHostsFilePathOverride);
   try
     if not HostsFileService.SyncHostsFile(HostsError) then
     begin
@@ -377,7 +381,7 @@ begin
     PendingConfig.HostName := FConfig.HostName;
     PendingConfig.ReplaceVHosts(FConfig.VHosts);
     PendingConfig.DeleteVHost(ServerName);
-    HostsFileService := THostsFileService.Create(FPaths, PendingConfig);
+    HostsFileService := THostsFileService.Create(FPaths, PendingConfig, FHostsFilePathOverride);
     try
       if not HostsFileService.SyncHostsFile(HostsError) then
       begin

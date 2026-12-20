@@ -9,5 +9,5 @@ if errorlevel 1 (
   exit /b 1
 )
 cd /d "%~dp0"
-dcc32.exe -U"..\src;..\src\Core;..\src\Ui" ConfigHarness.dpr
+dcc32.exe -U"..\src;..\src\Core;..\src\Ui;..\src\tests" ConfigHarness.dpr
 exit /b %errorlevel%

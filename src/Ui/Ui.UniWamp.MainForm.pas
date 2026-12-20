@@ -44,6 +44,7 @@ uses
   Core.UniWamp.ProjectBackupService,
   Core.UniWamp.DatabaseBackupService,
   Core.UniWamp.FreeFileSyncService,
+  Core.UniWamp.SyncTypes,
   Core.UniWamp.ConfigGenerator,
   Core.UniWamp.HostsFileService,
   Core.UniWamp.Interfaces,
@@ -2797,11 +2798,15 @@ begin
 
   FVHostPopupMenu := TPopupMenu.Create(Self);
   FVHostPopupMenu.Images := FMenuImages;
-  FVHostSyncUploadDryRunMenu := AddItem(FVHostPopupMenu.Items, 'Upload Dry Run');
+  FVHostSyncUploadDryRunMenu := AddItem(FVHostPopupMenu.Items, 'Upload Dry Run (disabled)');
+  FVHostSyncUploadDryRunMenu.Enabled := False;
+  FVHostSyncUploadDryRunMenu.Hint := SYNC_DRY_RUN_DISABLED_MESSAGE;
   ApplyMenuIcon(FVHostSyncUploadDryRunMenu, 'cloud_sync');
   FVHostSyncUploadMenu := AddItem(FVHostPopupMenu.Items, 'Upload');
   ApplyMenuIcon(FVHostSyncUploadMenu, 'web');
-  FVHostSyncDownloadDryRunMenu := AddItem(FVHostPopupMenu.Items, 'Download Dry Run');
+  FVHostSyncDownloadDryRunMenu := AddItem(FVHostPopupMenu.Items, 'Download Dry Run (disabled)');
+  FVHostSyncDownloadDryRunMenu.Enabled := False;
+  FVHostSyncDownloadDryRunMenu.Hint := SYNC_DRY_RUN_DISABLED_MESSAGE;
   ApplyMenuIcon(FVHostSyncDownloadDryRunMenu, 'cloud_sync');
   FVHostSyncDownloadMenu := AddItem(FVHostPopupMenu.Items, 'Download');
   ApplyMenuIcon(FVHostSyncDownloadMenu, 'folder_open');
@@ -3964,26 +3969,28 @@ begin
   SyncService := TServiceLocator.Instance.GetService<ISyncService>;
   for Profile in FConfig.SyncProfiles do
   begin
-    PreviewResult := SyncService.BuildCommandPreviewForVHost(Profile.Name, ServerName,
-      Profile.DryRunByDefault, CommandPreview);
-    if not PreviewResult.Success then
+    if not (SameText(Profile.Direction, 'upload') or SameText(Profile.Direction, 'download')) then
+      Continue;
+    if Trim(Profile.Name) = '' then
       Continue;
 
     if SameText(Profile.Direction, 'upload') then
     begin
-      AddProfileItem(FVHostSyncUploadDryRunMenu, '', Profile.Name, True);
+      // BR02/01: dry-run entries are disabled until a comparison-only run exists.
       AddProfileItem(FVHostSyncUploadMenu, '', Profile.Name, False);
     end
     else if SameText(Profile.Direction, 'download') then
     begin
-      AddProfileItem(FVHostSyncDownloadDryRunMenu, '', Profile.Name, True);
+      // BR02/01: dry-run entries are disabled until a comparison-only run exists.
       AddProfileItem(FVHostSyncDownloadMenu, '', Profile.Name, False);
     end;
   end;
 
-  FVHostSyncUploadDryRunMenu.Enabled := FVHostSyncUploadDryRunMenu.Count > 0;
+  FVHostSyncUploadDryRunMenu.Enabled := False;
+  FVHostSyncUploadDryRunMenu.Hint := SYNC_DRY_RUN_DISABLED_MESSAGE;
   FVHostSyncUploadMenu.Enabled := FVHostSyncUploadMenu.Count > 0;
-  FVHostSyncDownloadDryRunMenu.Enabled := FVHostSyncDownloadDryRunMenu.Count > 0;
+  FVHostSyncDownloadDryRunMenu.Enabled := False;
+  FVHostSyncDownloadDryRunMenu.Hint := SYNC_DRY_RUN_DISABLED_MESSAGE;
   FVHostSyncDownloadMenu.Enabled := FVHostSyncDownloadMenu.Count > 0;
 end;
 
@@ -4023,7 +4030,12 @@ var
   RunKind: string;
 begin
   SyncService := TServiceLocator.Instance.GetService<ISyncService>;
-  PreviewResult := SyncService.BuildCommandPreviewForVHost(ProfileName, ServerName, UseDryRun, CommandPreview);
+  if UseDryRun then
+  begin
+    AppendStatus(SYNC_DRY_RUN_DISABLED_MESSAGE);
+    Exit;
+  end;
+  PreviewResult := SyncService.BuildCommandPreviewForVHost(ProfileName, ServerName, False, CommandPreview);
   if not PreviewResult.Success then
   begin
     AppendStatus('Sync preview failed: ' + PreviewResult.Message);
@@ -4031,15 +4043,15 @@ begin
   end;
 
   if UseDryRun then
-    RunKind := 'dry run'
+    Exit
   else
     RunKind := 'run';
   AppendStatus(Format('Sync %s %s for project "%s" using profile "%s".',
     [DirectionName, RunKind, ServerName, ProfileName]));
   AppendStatus('Sync command: ' + CommandPreview);
-  if not UseDryRun then
-    if MessageDlg(Format('Run sync profile "%s" for project "%s"?', [ProfileName, ServerName]),
-      mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+  if not (SameText(DirectionName, 'upload') or SameText(DirectionName, 'download')) then Exit;
+  if MessageDlg(Format('Run sync profile "%s" for project "%s"?', [ProfileName, ServerName]),
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
       Exit;
 
   if SameText(DirectionName, 'upload') then
@@ -4050,7 +4062,7 @@ begin
 
   ShowBusyState('Running sync profile "' + ProfileName + '"...');
   try
-    ExecuteResult := SyncService.ExecuteProfileForVHost(ProfileName, ServerName, UseDryRun);
+    ExecuteResult := SyncService.ExecuteProfileForVHost(ProfileName, ServerName, False);
   finally
     HideBusyState;
   end;
@@ -4223,7 +4235,7 @@ begin
     if SameText(DirectionFilter, 'upload') then
     begin
       RootDryRun := TMenuItem.Create(PopupMenu);
-      RootDryRun.Caption := 'Upload Dry Run';
+      RootDryRun.Caption := 'Upload Dry Run (disabled)';
       ApplyMenuIcon(RootDryRun, 'cloud_sync');
       PopupMenu.Items.Add(RootDryRun);
 
@@ -4235,7 +4247,7 @@ begin
     else
     begin
       RootDryRun := TMenuItem.Create(PopupMenu);
-      RootDryRun.Caption := 'Download Dry Run';
+      RootDryRun.Caption := 'Download Dry Run (disabled)';
       ApplyMenuIcon(RootDryRun, 'cloud_sync');
       PopupMenu.Items.Add(RootDryRun);
 
@@ -4267,7 +4279,8 @@ begin
       AddProfileMenuItems(Profile.Name);
     end;
 
-    RootDryRun.Enabled := RootDryRun.Count > 0;
+    RootDryRun.Enabled := False;
+    RootDryRun.Hint := SYNC_DRY_RUN_DISABLED_MESSAGE;
     RootRun.Enabled := RootRun.Count > 0;
     PopupMenu.Popup(SourceButton.ClientToScreen(Point(0, SourceButton.Height)).X,
       SourceButton.ClientToScreen(Point(0, SourceButton.Height)).Y);
@@ -4579,7 +4592,12 @@ var
   ResultInfo: TRuntimeActionResult;
 begin
   SyncService := TServiceLocator.Instance.GetService<ISyncService>;
-  ResultInfo := SyncService.ExecuteVHostSync(ServerName, DirectionName, DryRun);
+  if DryRun then
+  begin
+    AppendStatus(SYNC_DRY_RUN_DISABLED_MESSAGE);
+    Exit;
+  end;
+  ResultInfo := SyncService.ExecuteVHostSync(ServerName, DirectionName, False);
   AppendStatus(ResultInfo.Message);
 end;
 

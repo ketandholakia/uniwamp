@@ -19,7 +19,12 @@ uses
   Core.UniWamp.Paths,
   Core.UniWamp.Security,
   Core.UniWamp.Secrets,
-  Core.UniWamp.ScriptCatalog;
+  Core.UniWamp.ScriptCatalog,
+  UniWamp.TestIsolation;
+
+var
+  HarnessIsolation: TTestIsolation;
+  DefaultHostsFile: string;
 
 procedure Fail(const MessageText: string);
 begin
@@ -48,6 +53,25 @@ procedure AssertIntEquals(const Expected, Actual: Integer; const MessageText: st
 begin
   if Expected <> Actual then
     Fail(Format('%s Expected=%d Actual=%d', [MessageText, Expected, Actual]));
+end;
+
+function ReadFileBytes(const FileName: string): TBytes;
+begin
+  if FileExists(FileName) then
+    Result := TFile.ReadAllBytes(FileName)
+  else
+    SetLength(Result, 0);
+end;
+
+function BytesEqual(const A, B: TBytes): Boolean;
+var
+  I: Integer;
+begin
+  Result := Length(A) = Length(B);
+  if Result then
+    for I := 0 to High(A) do
+      if A[I] <> B[I] then
+        Exit(False);
 end;
 
 procedure AssertConfigVersion(const FileName: string; const ExpectedVersion: Integer; const MessageText: string);
@@ -563,9 +587,12 @@ var
   JsonText: string;
   SavedText: string;
   ErrorMessage: string;
+  OldLocalAppData: string;
 begin
   RootDir := CreateTempRoot('legacy-secret');
   try
+    SetLocalAppDataForTest(RootDir, OldLocalAppData);
+    try
     Paths := BuildPaths(RootDir);
     EnsureTestLayout(Paths);
     JsonText :=
@@ -606,6 +633,9 @@ begin
       AssertTrue(Pos('mariaDbRootPassword', SavedText) = 0, 'Migrated config should not persist the MariaDB password field');
     finally
       Config.Free;
+    end;
+    finally
+      SetEnvironmentVariable('LOCALAPPDATA', PChar(OldLocalAppData));
     end;
   finally
     DeleteMariaDbRootPassword(Paths, ErrorMessage);
@@ -687,9 +717,12 @@ var
   RootDir: string;
   Paths: TAppPaths;
   ErrorMessage: string;
+  OldLocalAppData: string;
 begin
   RootDir := CreateTempRoot('connection-secret-migration');
   try
+    SetLocalAppDataForTest(RootDir, OldLocalAppData);
+    try
     Paths := BuildPaths(RootDir);
     EnsureTestLayout(Paths);
     AssertTrue(SaveSecret(Paths, SyncPasswordKey('prod-sftp'), 'legacy-pass', ErrorMessage),
@@ -705,6 +738,9 @@ begin
       'Legacy sync password should be deleted after migration');
     AssertTrue(not HasSecret(Paths, SyncKeyPassphraseKey('prod-sftp')),
       'Legacy sync key passphrase should be deleted after migration');
+    finally
+      SetEnvironmentVariable('LOCALAPPDATA', PChar(OldLocalAppData));
+    end;
   finally
     DeleteAllConnectionSecrets(Paths, 'prod-sftp');
     TDirectory.Delete(RootDir, True);
@@ -1190,23 +1226,46 @@ begin
   AssertTrue(RunOrder(False), 'T6: migration must be independent of vhost order (genuine first)');
 end;
 
+var
+  RealTempDir, SentinelPath, FixtureRoot, SentinelToken, SentinelText: string;
+  SentinelBefore, SentinelAfter: TBytes;
+  CleanupFailure: string;
 begin
+  HarnessIsolation := nil;
+  CleanupFailure := '';
+  SentinelToken := TGuid.NewGuid.ToString;
+  SentinelToken := StringReplace(SentinelToken, '{', '', [rfReplaceAll]);
+  SentinelToken := StringReplace(SentinelToken, '}', '', [rfReplaceAll]);
+  RealTempDir := TPath.GetTempPath;
+  SentinelPath := TPath.Combine(RealTempDir, 'UniWamp-br01-sentinel-' + SentinelToken + '.txt');
+  SentinelText := 'BR01 external sentinel; must survive the fixture lifecycle unchanged.';
+  TFile.WriteAllText(SentinelPath, SentinelText, TEncoding.UTF8);
+  SentinelBefore := ReadFileBytes(SentinelPath);
   try
-    TestMalformedConfigRecovery;
-    TestCurrentConfigDoesNotMigrate;
-    TestUnknownThemeStylePersistsWithoutMigration;
-    TestRelativePathMigration;
-    TestInvalidPortsAndDefaults;
-    TestPartiallyValidConfigMigratesOnlyInvalidValues;
-    TestLegacyMariaDbPasswordMigratesToProtectedStorage;
-    TestMissingProtectedSecretsProduceMigrationHint;
-    TestConnectionSecretsMigrateFromLegacySyncKeys;
-    TestAkauntingRecipeWritesMysqlEnvFile;
-    TestErpsaasRecipeWritesMysqlEnvFile;
-    TestProjectRestoreRollsBackWhenHostsSyncFails;
-    TestDeleteVHostLeavesExternalSslFilesUntouched;
-    TestProjectRestoreRejectsUnsafeArchiveFileName;
-    TestAtomicSaveCreatesDirectoryAndFile;
+    try
+    HarnessIsolation := TTestIsolation.Create('CH', RealTempDir);
+    FixtureRoot := HarnessIsolation.RootDir;
+    try
+      try
+        HarnessIsolation.ApplyTempOverride;
+        DefaultHostsFile := HarnessIsolation.CreateHostsFile('127.0.0.1 localhost' + sLineBreak);
+        HarnessIsolation.ApplyHostsOverride(DefaultHostsFile);
+        HarnessIsolation.ApplyLocalAppDataOverride;
+        Writeln('[1] MalformedConfigRecovery'); TestMalformedConfigRecovery;
+    Writeln('[2] CurrentConfigDoesNotMigrate'); TestCurrentConfigDoesNotMigrate;
+    Writeln('[3] UnknownThemeStylePersistsWithoutMigration'); TestUnknownThemeStylePersistsWithoutMigration;
+    Writeln('[4] RelativePathMigration'); TestRelativePathMigration;
+    Writeln('[5] InvalidPortsAndDefaults'); TestInvalidPortsAndDefaults;
+    Writeln('[6] PartiallyValidConfigMigratesOnlyInvalidValues'); TestPartiallyValidConfigMigratesOnlyInvalidValues;
+    Writeln('[7] LegacyMariaDbPasswordMigratesToProtectedStorage'); TestLegacyMariaDbPasswordMigratesToProtectedStorage;
+    Writeln('[8] MissingProtectedSecretsProduceMigrationHint'); TestMissingProtectedSecretsProduceMigrationHint;
+    Writeln('[9] ConnectionSecretsMigrateFromLegacySyncKeys'); TestConnectionSecretsMigrateFromLegacySyncKeys;
+    Writeln('[10] AkauntingRecipeWritesMysqlEnvFile'); TestAkauntingRecipeWritesMysqlEnvFile;
+    Writeln('[11] ErpsaasRecipeWritesMysqlEnvFile'); TestErpsaasRecipeWritesMysqlEnvFile;
+    Writeln('[12] ProjectRestoreRollsBackWhenHostsSyncFails'); TestProjectRestoreRollsBackWhenHostsSyncFails;
+    Writeln('[13] DeleteVHostLeavesExternalSslFilesUntouched'); TestDeleteVHostLeavesExternalSslFilesUntouched;
+    Writeln('[14] ProjectRestoreRejectsUnsafeArchiveFileName'); TestProjectRestoreRejectsUnsafeArchiveFileName;
+    Writeln('[15] AtomicSaveCreatesDirectoryAndFile'); TestAtomicSaveCreatesDirectoryAndFile;
     Writeln('Legacy-root migration regression tests:');
     TestLegacyRootMigrationT1; Writeln('  T1 PASS - normal portable-root migration');
     TestLegacyRootDefaultDocumentRootT2; Writeln('  T2 PASS - default document root');
@@ -1214,11 +1273,35 @@ begin
     TestLegacyRootExternalAnchorPathT4; Writeln('  T4 PASS - external path containing \www\');
     TestLegacyRootExternalBinSslT5; Writeln('  T5 PASS - external paths containing \bin\ or \ssl\');
     TestLegacyRootOrderingT6; Writeln('  T6 PASS - vhost ordering independence');
-    Writeln('Config harness passed.');
+      finally
+        try
+          HarnessIsolation.Cleanup;
+        except
+          on E: Exception do
+            CleanupFailure := E.ClassName + ': ' + E.Message;
+        end;
+      end;
+      AssertTrue(TFile.Exists(SentinelPath), 'External sentinel must survive fixture cleanup');
+      SentinelAfter := ReadFileBytes(SentinelPath);
+      AssertTrue(BytesEqual(SentinelBefore, SentinelAfter),
+        'External sentinel content must be unchanged after fixture cleanup');
+      AssertTrue(not TDirectory.Exists(FixtureRoot), 'Fixture root must be removed by cleanup');
+      if CleanupFailure <> '' then
+        raise Exception.Create('Isolation cleanup failed: ' + CleanupFailure);
+      Writeln('Config harness passed.');
+    finally
+      FreeAndNil(HarnessIsolation);
+    end;
+    finally
+      if TFile.Exists(SentinelPath) then
+        TFile.Delete(SentinelPath);
+    end;
   except
     on E: Exception do
     begin
       Writeln(E.ClassName + ': ' + E.Message);
+      if CleanupFailure <> '' then
+        Writeln('Isolation cleanup failed: ' + CleanupFailure);
       Writeln(E.StackTrace);
       Halt(1);
     end;

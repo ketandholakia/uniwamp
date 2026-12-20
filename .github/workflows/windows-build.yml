@@ -3,20 +3,38 @@ name: Windows Build
 on:
   push:
     branches:
-      - '**'
-  pull_request:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
     name: Build and verify
     runs-on: [self-hosted, windows]
+    timeout-minutes: 60
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Run repository verification
         shell: powershell
+        env:
+          CI: 'true'
         run: |
+          $ErrorActionPreference = 'Stop'
           Set-ExecutionPolicy Bypass -Scope Process -Force
-          .\tests\run-all.ps1
+          & .\tests\run-all.ps1 -Root $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not $?) { exit 1 }

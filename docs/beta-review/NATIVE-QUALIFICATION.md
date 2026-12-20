@@ -1,0 +1,184 @@
+# BR01 Native Windows Qualification Register
+
+All items below are deferred from source acceptance (see `docs/beta-review/BR01-R2-exit-review.md`).
+These are environment restrictions of the development sandbox (denied `File.Replace`/`ReplaceFile` and
+denied HKCU registry writes even in disposable locations), not known source defects.
+
+Status legend: OPEN — deferred, not executed/passed on a native host. Every item remains a release
+blocker until it is resolved and evidence is recorded here.
+
+## Shared prerequisites for all items
+
+- A normal, non-elevated Windows 10/11 x64 host with the repository checked out at the approved
+  baseline (`cfdcbda91324f49671c89560a38b372b9aa4a8cf` plus the BR01 changes) and `git` on PATH.
+- Delphi with `dcc32.exe` on PATH (or `BDS` set and `%BDS%\bin\rsvars.bat` present).
+- No other UniWamp instance modifying the system hosts file while tests run.
+- Run from an account allowed to write `%TEMP%`, `%LOCALAPPDATA%` and
+  `HKCU\Software\UniWamp\Tests\<token>`; elevation is not required.
+- Record for each item: host/OS, commit hash, exact command, full sanitized output and exit code.
+- Do not regenerate `installer/distribution-manifest.json` during qualification; if a script runs
+  `GenerateDistributionManifest.ps1`, restore the committed manifest before finishing.
+
+## NQ-01 — T04 hosts backup
+
+- Current status: OPEN (deferred).
+- Reason for deferral: `ReplaceFile`/atomic host replacement is denied in the development sandbox;
+  `RegTest.exe` prints `SKIP BR01-T04 hosts backup: environment denies ReplaceFile`.
+- Required environment: native Windows host where `THostsFileService.SyncHostsFile` can replace the
+  disposable fixture hosts file and create its `.bak` backup.
+- Execution procedure: build `tests/RegTest.exe` with `tests\build-regtest.bat`, then run
+  `tests\RegTest.exe` from the repository `tests` directory.
+- Expected result: output line `PASS BR01-T04 disposable hosts backup`; no `SKIP` line; the disposable
+  hosts file and `.bak` exist only under the unique fixture root and the fixture root is removed at exit.
+  The real `%SystemRoot%\System32\drivers\etc\hosts` bytes are unchanged.
+- Actual result: SKIP on this machine (Access is denied / Code 5 from `ReplaceFile`).
+- Release blocking status: release gate — OPEN.
+
+## NQ-02 — T16 wrapper propagation
+
+- Current status: OPEN (deferred).
+- Reason for deferral: full `tests/run-all.ps1` execution reaches harnesses whose config-writing tests
+  fail on the sandbox's denied `ReplaceFile`; end-to-end wrapper propagation was not exercised.
+- Required environment: native Windows host with `powershell.exe` (Windows PowerShell 5.1) and the
+  prerequisites above.
+- Execution procedure: from the repository root run
+  `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\run-all.ps1 -Root <repo>`.
+  Also confirm failure propagation by running it against a deliberately broken copy (or temporarily
+  break a test in a disposable clone) and confirm the script exits with the failing native exit code.
+- Expected result: every step runs; a failing step causes `run-all.ps1` to exit nonzero with the native
+  step's exit code; on success the script exits 0. (If the manifest generator runs, the committed
+  manifest must be restored and reported as unchanged after qualification.)
+- Actual result: not executed here beyond the individual steps listed in the BR01-R2 exit review;
+  RegTest/ConfigHarness/ProcessHarness are blocked by the sandbox before completion.
+- Release blocking status: release gate — OPEN.
+
+## NQ-03 — T19 registry isolation
+
+- Current status: OPEN (deferred).
+- Reason for deferral: the sandbox denies HKCU writes; `RegTest.exe` reports
+  `FAIL RegTest registry isolation: Assertion failed: Disposable test key should be creatable: Access is denied (5)`.
+- Required environment: native Windows account able to create/delete keys under
+  `HKCU\Software\UniWamp\Tests\<token>` without elevation.
+- Execution procedure: build `tests/RegTest.exe` with `tests\build-regtest.bat` and run it from
+  `tests\`. Before and after, confirm `HKCU\Software\UniWamp\Tests` and any real startup key values
+  were not modified (the probe fingerprints the real `Run`/startup key).
+- Expected result: `PASS RegTest registry isolation`, `RegTest` exits 0 only when all cases pass, and
+  the disposable key is removed (along with `HKCU\Software\UniWamp\Tests` and the probe-created
+  `HKCU\Software\UniWamp` parent if they did not exist before).
+- Actual result: FAIL (Access is denied, Code 5) on this machine; all other RegTest T01–T12/T18 cases
+  PASS.
+- Release blocking status: release gate — OPEN.
+
+## NQ-04 — ConfigHarness complete execution
+
+- Current status: OPEN (deferred).
+- Reason for deferral: `ConfigHarness.exe` stops at test `[1] MalformedConfigRecovery` with
+  `EOSError Code 5 Access is denied` from the sandbox's `ReplaceFile` restriction.
+- Required environment: native Windows host permitting atomic config file replacement and writes to
+  the disposable `LOCALAPPDATA` fixture.
+- Execution procedure: run `tests\build-config-harness.bat`, then `tests\ConfigHarness.exe` from the
+  repository `tests` directory.
+- Expected result: all numbered tests (`[1]`..`[15]`) and migration tests `T1`–`T6` run to completion, final line
+  `Config harness passed.`, exit code 0, fixture root and per-test temp directories removed, and
+  sentinel/system hosts unchanged.
+- Actual result: exit 1 at test `[1]` (`Access is denied`); no harness tests executed to completion in
+  this sandbox.
+- Release blocking status: release gate — OPEN.
+
+## NQ-05 — ProcessHarness complete execution
+
+- Current status: OPEN (deferred).
+- Reason for deferral: `ProcessHarness.exe` fails with `EOSError Code 5 Access is denied` on the first
+  config-writing test under the sandbox; the complete suite could not run.
+- Required environment: native Windows host permitting atomic config replacement, process/port
+  operations and writes to the disposable `LOCALAPPDATA`/`TEMP` fixture.
+- Execution procedure: run `tests\build-process-harness.bat`, then `tests\ProcessHarness.exe` from the
+  repository `tests` directory.
+- Expected result: all tests run, including the newly registered
+  `TestPreferredTextEditorExecutablePrefersEnvironmentOverride`, final line
+  `Process harness passed.`, exit code 0, fixture root removed, fixture hosts file isolated, and the
+  real system hosts file bytes unchanged.
+- Actual result: exit 1 (`Access is denied`); isolation fixture setup and cleanup completed without
+  error.
+- Release blocking status: release gate — OPEN.
+
+## NQ-06 — run-all.ps1 end-to-end
+
+- Current status: OPEN (deferred).
+- Reason for deferral: depends on NQ-01..NQ-05 passing on a native host; blocked here by the sandbox
+  restrictions and the manifest-regeneration caution.
+- Required environment: native Windows host with Windows PowerShell 5.1, Delphi, and `ReplaceFile`/
+  registry permissions for the test account.
+- Execution procedure: run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\run-all.ps1 -Root <repo>`;
+  record exit code and sanitized output; verify `installer/distribution-manifest.json` is unchanged
+  versus the committed file, or restore it and report the restore.
+- Expected result: exit code 0 with app build, DUnitX 25/25, runner self-test contract cases, ConfigHarness,
+  ProcessHarness and RegTest all passing.
+- Actual result: not executed end-to-end on this machine; individual builds/tests listed in the BR01-R2
+  exit review ran, with RegTest/ConfigHarness/ProcessHarness blocked as above.
+- Release blocking status: release gate — OPEN.
+
+## NQ-07 — External CI runner trust confirmation
+
+- Current status: OPEN (deferred; requires repository owner confirmation of remote settings).
+- Reason for deferral: repository branch-protection, runner-group and approval settings are outside
+  the working tree and were not modified; the workflow no longer triggers on any pull request event
+  and the job runs only for `main` pushes and `main`-only manual dispatch.
+- Required environment: access to the repository hosting settings (not required in the code).
+- Execution procedure: owner confirms and records evidence for:
+  1. `main` is protected: required pull-request review before merge, no direct pushes by untrusted
+     users, and only reviewed revisions merged from approved branches.
+  2. The self-hosted Windows runner group is restricted to this repository (not shared with
+     repositories or workflows that run untrusted code), with `self-hosted`/`windows` labels used only
+     here.
+  3. GitHub Actions approvals are configured so outside contributors cannot run workflows on the
+     self-hosted runner (e.g. "Require approval for all outside collaborators").
+  4. `workflow_dispatch` is restricted to `main` (`github.ref == 'refs/heads/main'`), the checked-out
+     revision (`github.sha`) is the one recorded, and no `pull_request` event triggers the workflow in
+     `.github/workflows/windows-build.yml`.
+  5. No diagnostic artifacts containing secrets or user paths are uploaded by the workflow.
+- Expected result: all five confirmations recorded with links/screenshots or setting values; the first
+  successful workflow run on the licensed runner reported.
+- Local workflow inspection (BR02-R1, 2026-12-20): `.github/workflows/windows-build.yml` triggers
+  only on `push` to `main` and `workflow_dispatch`; the verify job is additionally guarded by
+  `if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'`, uses
+  `runs-on: [self-hosted, windows]`, `permissions: contents: read`, `persist-credentials: false`,
+  `timeout-minutes: 60`, and has no `pull_request` event. `gh run list --workflow=windows-build.yml`
+  showed only older runs (latest 2026-11-26, cancelled) that predate the uncommitted BR02-R1 tree;
+  no remote setting was read beyond the run list and no GitHub setting was modified.
+- Actual result: pending owner confirmation (workflow-side evidence recorded above; licensed runner
+  confirmation and a run of the BR02-R1 revision remain open).
+- Release blocking status: release gate — OPEN.
+
+## Native qualification runner (TASK 4)
+
+`tests/verify-br01-native.ps1` is the single-run harness for the native host. It was syntax-validated
+with the PowerShell parser, and its identity guards were exercised (wrong root and wrong origin both
+exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behaviour:
+
+- Normal non-elevated Windows execution; repository identity verification (git top level, origin
+  `https://github.com/ketandholakia/uniwamp.git`, required markers, HEAD reported).
+- Unique disposable run directory under `%TEMP%` with explicit `TEMP`, `TMP`, `LOCALAPPDATA` and
+  `UNIWAMP_HOSTS_FILE` isolation; original values captured and restored in `finally`.
+- Independent collection of build, DUnitX, runner exit-contract self-tests, ConfigHarness,
+  ProcessHarness and RegTest results; sanitized failure output; nonzero exit on any mandatory failure.
+- Confirms the system hosts file and `installer\distribution-manifest.json` are unchanged, cleans up
+  the disposable directory, and never regenerates the distribution manifest.
+
+## BR02 Native Qualification Items (open, release-blocking)
+
+- **NQ-08 — Real FreeFileSync launch.** Run a confirmed password-free local sync with a real FreeFileSync install on a qualified Windows machine; confirm it starts once, completes, and the generated batch file is removed afterward.
+  - Reason for deferral: unit tests use a fake `FreeFileSync.exe` and recording launcher, and no real FreeFileSync is installed in this sandbox.
+- **NQ-09 — Live FTP/FTPS/SFTP/manual UX.** With disposable hosts/accounts, confirm FTPS and SFTP profiles show the explicit unsupported-transport error without network traffic or fallback artifacts, and that explicit FTP runs password-free (interactive FreeFileSync prompt or explicit failure, never embedded credentials).
+  - Reason for deferral: tests must not open network connections or use real credentials.
+- **NQ-10 — Execution lifecycle under real process conditions.** Verify real timeout/cancellation path, concurrent executions from two UI windows/tasks, hard-kill recovery (stale credential-free batch files), and foreign-file preservation in a shared `tmp\ffs`.
+  - Reason for deferral: unit fake covers success/failure/timeout-output/cleanup only; ProcessManager timeout and concurrency need a native run.
+  - BR02-R1 local status: overlapping jobs (reentrant controlled fake launcher) and interrupted-run orphan recovery are now covered by `TestOverlappingJobsUseIndependentFilesAndCleanup` and `TestInterruptedExecutionOrphanIsPreservedAndNewRunRecovers`; launch-exception cleanup by `TestLaunchExceptionStillCleansUpBatchFile`. Real timeout, real two-process concurrency and hard-kill of a live process remain native.
+- **NQ-11 — UI disabled states and confirmation.** Visually inspect MainForm dry-run menu items (disabled), sync confirmation dialog (No exits without launch), Sync Profiles dry-run checkbox disabled with hint, and legacy warning display.
+  - Reason for deferral: UI requires a desktop session; not verified in sandbox.
+- **NQ-12 — History/log audit.** Confirm logs and any sync history contain no passwords, passphrases, pass64 or generated-file credentials after local and rejected-path operations.
+  - Reason for deferral: code inspection shows no credential writes; no automated history artifact test exists.
+  - BR02-R1 local status: `TestResultMessagesAndArtifactsContainNoCanaryRawOrBase64` now checks raw and Base64 password/passphrase canaries are absent from generated GUI/batch files, all service result messages (success, failure, timeout-output, launch exception) and every file under the test root; `TMainForm.AppendSyncHistory` was re-inspected and writes only server/direction/profile names, run kind, status and `RedactSensitiveText(MessageText)`. The live UI history file itself is still verified only by this native check.
+- **NQ-13 — Native XML parse.** Parse generated `.ffs_gui` and `.ffs_batch` with a native XML parser including double-quote, Unicode and space-containing paths; confirm both variants and policy values.
+  - Reason for deferral: DUnitX MSXML DOM test was unstable in the console runner; external PowerShell `[xml]` parse of generated fixtures passed for root/Left/Right, and full native qualification remains open.
+  - BR02-R1 local status: an MSXML 6 late-bound COM test still crashed inside `oleaut32.dll` in this sandbox and was removed; `TestXmlWithQuotesAndApostrophesParsesSemantically` now parses both generated files with a strict test-local XML parser (tag nesting, quoted attributes, entity decoding, no double escaping) and confirms paths/excludes containing `"`, `'`, `&`, `<`, `>` round-trip semantically. Native parser/FreeFileSync acceptance remains open.

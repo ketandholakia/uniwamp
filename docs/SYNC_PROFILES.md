@@ -35,7 +35,7 @@ Sync profiles define the transfer job:
 - Working directory for hooks
 - Pre-sync and post-sync commands
 - Delete mode for mirror-style cleanup
-- Dry-run default
+- Dry-run default (legacy setting; dry run is disabled and ignored at execution)
 - Exclude patterns
 
 A sync profile can either:
@@ -48,12 +48,26 @@ A sync profile can either:
 1. Create one or more connection profiles for the remote hosts you use.
 2. Create a sync profile that points at the correct local folder and remote path.
 3. Pick the connection profile if you want to reuse shared credentials.
-4. Use dry run first if deletion is enabled.
-5. Run the transfer from the Sync Profiles form or from a pinned vHost action.
+4. Review the password-free preview and confirm the real sync when prompted.
+5. Run the transfer from the Sync Profiles form or from a pinned vHost action. Dry run is disabled.
+6. Generated FreeFileSync job files never contain passwords or passphrases. Use an explicit
+   password-free FTP or local profile; FTPS and SFTP are rejected until safe support is added.
 
 ## Notes
 
-- FTP and FTPS use password credentials.
+- Explicit password-free FTP and local synchronization are supported. FTPS and SFTP profiles are
+  rejected with an explicit unsupported-transport error instead of downgrading or dropping
+  verification settings.
+- Legacy credential-bearing job files in `tmp\ffs` are reported without being opened; delete them
+  manually and rotate affected passwords (see `docs/beta-review/BR02.md`). Detection covers
+  `tmp\ffs\*.ffs_gui` and `*.ffs_batch` files whose basename does not end in a 36-character
+  hexadecimal GUID (braced or unbraced); files in other folders, other extensions, and legacy
+  names ending in a GUID-shaped string are not detected.
+- FTP hosts and ports are validated before a job file is written: empty or malformed hosts and
+  ports outside 0-65535 are rejected instead of producing a malformed URL. Profile names are
+  sanitized when used in generated job and log file names so they stay inside `tmp\ffs`.
+- vHost sync actions do not create, overwrite or delete entries in the configured sync-profile
+  list; a user profile is never consumed as a temporary vHost helper.
 - Sync jobs are executed through FreeFileSync; the installed FreeFileSync build determines available protocol and authentication options.
 - WinSCP and PuTTY PSFTP are bundled for manual FTP/SFTP workflows and are not the scripted sync engine.
 - Sync profiles are meant for repeated jobs, not one-off ad hoc transfers.

@@ -22,9 +22,11 @@ type
   private
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
+    FHostsFilePathOverride: string;
   public
     function HostsFilePath: string;
-    constructor Create(const Paths: TAppPaths; Config: TUniWampConfig);
+    constructor Create(const Paths: TAppPaths; Config: TUniWampConfig;
+      const AHostsFilePathOverride: string = '');
     function SyncHostsFile(out ErrorMessage: string): Boolean;
     function RenderManagedHostsBlock: string;
   end;
@@ -36,6 +38,8 @@ var
   SystemRoot: string;
   ConfiguredHostsFile: string;
 begin
+  if FHostsFilePathOverride <> '' then
+    Exit(FHostsFilePathOverride);
   ConfiguredHostsFile := GetEnvironmentVariable('UNIWAMP_HOSTS_FILE');
   if Trim(ConfiguredHostsFile) <> '' then
     Exit(ConfiguredHostsFile);
@@ -51,11 +55,13 @@ const
   ManagedHostsBeginMarker = '# BEGIN UniWamp Managed Hosts';
   ManagedHostsEndMarker = '# END UniWamp Managed Hosts';
 
-constructor THostsFileService.Create(const Paths: TAppPaths; Config: TUniWampConfig);
+constructor THostsFileService.Create(const Paths: TAppPaths; Config: TUniWampConfig;
+  const AHostsFilePathOverride: string);
 begin
   inherited Create;
   FPaths := Paths;
   FConfig := Config;
+  FHostsFilePathOverride := AHostsFilePathOverride;
 end;
 
 function THostsFileService.SyncHostsFile(out ErrorMessage: string): Boolean;

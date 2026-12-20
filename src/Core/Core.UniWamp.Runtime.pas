@@ -23,6 +23,7 @@ type
   private
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
+    FHostsFilePathOverride: string;
     FApacheManager: IApacheManager;
     FMariaDbManager: IMariaDbManager;
     function ApacheModuleForSelectedPhp: string;
@@ -45,7 +46,8 @@ type
 
     function ServiceStateLabel(const Running: Boolean): string;
   public
-    constructor Create(const Paths: TAppPaths; Config: TUniWampConfig);
+    constructor Create(const Paths: TAppPaths; Config: TUniWampConfig;
+      const AHostsFilePathOverride: string = '');
     destructor Destroy; override;
     function DetectPhpVersions: TArray<string>;
     procedure SyncPhpVersions;
@@ -206,11 +208,13 @@ begin
   Result := ShellExecuteInWorkingDir('cmd.exe', '/K ' + CommandLine, WorkingDir);
 end;
 
-constructor TUniWampRuntime.Create(const Paths: TAppPaths; Config: TUniWampConfig);
+constructor TUniWampRuntime.Create(const Paths: TAppPaths; Config: TUniWampConfig;
+  const AHostsFilePathOverride: string);
 begin
   inherited Create;
   FPaths := Paths;
   FConfig := Config;
+  FHostsFilePathOverride := AHostsFilePathOverride;
   FApacheManager := TApacheManager.Create(
     FPaths,
     FConfig,
@@ -811,7 +815,7 @@ begin
     Lines.Add('Apache vhosts config: ' + FPaths.ApacheVHostsConfFile);
     Lines.Add('MariaDB config: ' + FPaths.MariaDbIniFile);
     Lines.Add('PHP config: ' + FPaths.ActivePhpIniFile);
-    var HostsFileService := THostsFileService.Create(FPaths, FConfig);
+    var HostsFileService := THostsFileService.Create(FPaths, FConfig, FHostsFilePathOverride);
     try
       Lines.Add('Hosts file: ' + HostsFileService.HostsFilePath);
     finally
@@ -950,7 +954,7 @@ begin
     Generator.Free;
   end;
 
-  HostsFileService := THostsFileService.Create(FPaths, FConfig);
+  HostsFileService := THostsFileService.Create(FPaths, FConfig, FHostsFilePathOverride);
   try
     HostsFileService.SyncHostsFile(HostsError);
   finally
@@ -972,7 +976,7 @@ end;
 function TUniWampRuntime.AddVHost(const ServerName, DocumentRoot, ServerAliases: string;
   EnableSsl: Boolean): TRuntimeActionResult;
 begin
-  with TVHostManager.Create(FPaths, FConfig) do
+  with TVHostManager.Create(FPaths, FConfig, FHostsFilePathOverride) do
   try
     Result := AddVHost(ServerName, DocumentRoot, ServerAliases, EnableSsl);
   finally
@@ -982,7 +986,7 @@ end;
 
 function TUniWampRuntime.DeleteVHost(const ServerName: string): TRuntimeActionResult;
 begin
-  with TVHostManager.Create(FPaths, FConfig) do
+  with TVHostManager.Create(FPaths, FConfig, FHostsFilePathOverride) do
   try
     Result := DeleteVHost(ServerName);
   finally
@@ -992,7 +996,7 @@ end;
 
 function TUniWampRuntime.GenerateSslCertificate: TRuntimeActionResult;
 begin
-  with TVHostManager.Create(FPaths, FConfig) do
+  with TVHostManager.Create(FPaths, FConfig, FHostsFilePathOverride) do
   try
     Result := GenerateSslCertificate;
   finally
