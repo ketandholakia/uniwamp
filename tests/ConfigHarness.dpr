@@ -258,24 +258,50 @@ end;
 procedure TestMalformedConfigRecovery;
 var
   RootDir: string;
+  OldLocalAppData: string;
   Paths: TAppPaths;
   Config: TUniWampConfig;
+  SecretDir: string;
+  ErrorMessage: string;
 begin
   RootDir := CreateTempRoot('invalid');
   try
     Paths := BuildPaths(RootDir);
     EnsureTestLayout(Paths);
-    WriteTextFile(Paths.AppConfigFile, '{broken json');
-
-    Config := TUniWampConfig.Create;
+    SetLocalAppDataForTest(RootDir, OldLocalAppData);
     try
-      AssertTrue(Config.LoadOrCreate(Paths), 'Malformed config should report recovery');
-      AssertTrue(TFile.Exists(Paths.AppConfigFile + '.invalid'), 'Malformed config should be backed up');
-      AssertTrue(TFile.Exists(Paths.AppConfigFile), 'Malformed config should be rewritten');
-      AssertTrue(Config.HttpPort = 8080, 'Recovered config should use defaults');
-      AssertTrue(Config.LastMigrationMessage <> '', 'Malformed recovery should produce a status message');
+      SecretDir := TPath.Combine(RootDir, 'UniWamp\secrets');
+      WriteTextFile(Paths.AppConfigFile, '{broken json');
+
+      Config := TUniWampConfig.Create;
+      try
+        AssertTrue(not Config.LoadOrCreate(Paths), 'Malformed config should not report success or migration');
+        AssertTrue(Config.LoadState = clsRejectedLoad, 'Malformed config should report clsRejectedLoad');
+        AssertTrue(not Config.LastMigrationFailed, 'Malformed config must not report a migration failure');
+        AssertTrue(TFile.Exists(Paths.AppConfigFile + '.invalid'), 'Malformed config should be copied for recovery');
+        AssertTrue(TFile.Exists(Paths.AppConfigFile), 'Malformed config should be preserved');
+        AssertTrue(TFile.ReadAllText(Paths.AppConfigFile, TEncoding.UTF8) = '{broken json',
+          'Malformed config should be preserved byte-for-byte');
+        AssertTrue(not TFile.Exists(Paths.AppConfigFile + '.bak'), 'Malformed rejection must not create a backup');
+        AssertTrue(Length(TDirectory.GetFiles(SecretDir)) = 0,
+          'Malformed rejection must not mutate credential storage');
+        AssertTrue(not Config.Writable, 'Rejected config should not be writable');
+        AssertTrue(Config.LoadError <> '', 'Malformed rejection should produce an actionable error');
+
+        ErrorMessage := '';
+        AssertTrue(not Config.Save(Paths, ErrorMessage), 'Rejected config Save must be refused');
+        AssertTrue(ErrorMessage <> '', 'Refused Save should explain why it was refused');
+        AssertTrue(TFile.ReadAllText(Paths.AppConfigFile, TEncoding.UTF8) = '{broken json',
+          'Refused Save must leave the malformed config unchanged');
+        AssertTrue(not TFile.Exists(Paths.AppConfigFile + '.bak'),
+          'Refused Save must not create a backup');
+        AssertTrue(Length(TDirectory.GetFiles(SecretDir)) = 0,
+          'Refused Save must not mutate credential storage');
+      finally
+        Config.Free;
+      end;
     finally
-      Config.Free;
+      SetEnvironmentVariable('LOCALAPPDATA', PChar(OldLocalAppData));
     end;
   finally
     TDirectory.Delete(RootDir, True);

@@ -81,3 +81,21 @@ Status: source complete, native qualification deferred. Details: `BR02.md`, `BR0
 | BR02/01 | Implemented — 27 new DUnitX tests pass locally; UI manual check open | Dry run disabled fail-closed in service (no launch/no batch/no config mutation) and UI (menus/checkbox disabled, confirmation required); preview command line only, never creates executable batch; generated job files contain no password/pass64. |
 | BR02/02 | Implemented — tests pass locally; native UX open | FTPS and SFTP rejected explicitly with no downgrade/fallback; explicit password-free FTP retained with percent-encoded URL; unknown/empty host rejected. |
 | BR02/03 | Implemented — tests pass locally; hard-kill/cancel native open | Unique GUID batch paths, `CREATE_NEW` exclusive writes, cleanup in `finally`, foreign-file preservation, non-destructive legacy artifact warning and manual remediation procedure. |
+
+## BR03 — Configuration Lifecycle and Migration Qualification (BR03-R1, 2026-12-20 UTC)
+
+Status: source complete, native qualification deferred. Details: `BR03.md`,
+`BR03-test-matrix.md`, `BR03-migration-recovery.md`, `BR03-exit-review.md`,
+`BR03-R1-exit-review.md`. Verdict: **BR03-R1 SOURCE ACCEPTED — NATIVE QUALIFICATION DEFERRED**.
+
+| Finding | Status | Resolution |
+| --- | --- | --- |
+| BR03/06 | Implemented — deterministic tests pass; native DPAPI/replacement deferred (NQ-14..NQ-17) | Legacy credential is resolved against existing protected state, written only when required, verified by readback, and the sanitized configuration (no plaintext key/value) is persisted last. Any store failure/mismatch/read failure preserves the original file and reports `LastMigrationFailed`/`clsLegacyMigrationRequired` read-only so a later load retries. |
+| BR03/07 | Implemented — tests pass; native deferred | Explicit operation order `secret.read;secret.write;secret.read;config.write` (or `secret.read;config.write` when a matching credential exists); failure branch no longer reports success. Conflicting existing protected credential is preserved without overwrite and the conflict is reported. |
+
+Coverage: 40 new BR03 DUnitX tests in registered `src/tests/Test.UniWamp.ConfigGenerator.pas`
+(62 existing unchanged; combined 102/102 passed on final closure tree, five repeats exit 0).
+BR03-T01..T40: 40 PASS deterministic source coverage (BR03-T25 and BR03-T40 closed on
+2026-12-21 by no-plaintext-backup, moved-credential portability, Unicode/space root and external
+`www` tests); native cross-machine DPAPI qualification remains NQ-18 (NQ-14..NQ-18 open).
+No BR04 work started; schema version unchanged (3); distribution manifest unchanged.

@@ -1296,13 +1296,20 @@ procedure TMainForm.ScriptsClick(Sender: TObject);
 begin
   TScriptManagerForm.Execute(Self, FPaths);
   FConfig.LoadOrCreate(FPaths);
+  if not FConfig.Writable then
+  begin
+    AppendStatus('Configuration reload failed; changes were not applied: ' + FConfig.LoadError);
+    RefreshStatus;
+    Exit;
+  end;
   LoadStateIntoUi;
   RefreshStatus;
 end;
 
 constructor TMainForm.Create(AOwner: TComponent);
 var
-  PathsMigrated: Boolean;
+  ConfigLoaded: Boolean;
+  ConfigMigrationApplied: Boolean;
 begin
   inherited Create(AOwner);
   FIsShuttingDown := False;
@@ -1342,7 +1349,9 @@ begin
   FDatabaseBackupInfoDialog.Filter := 'Database backup info (backup.txt)|backup.txt|Text files (*.txt)|*.txt|All files (*.*)|*.*';
   FDatabaseBackupInfoDialog.Title := 'Select database backup info';
   FDatabaseBackupInfoDialog.Options := [ofFileMustExist, ofPathMustExist, ofEnableSizing, ofHideReadOnly];
-  PathsMigrated := FConfig.LoadOrCreate(FPaths);
+  FConfig.LoadOrCreate(FPaths);
+  ConfigLoaded := FConfig.Writable;
+  ConfigMigrationApplied := FConfig.LoadState in [clsMissingCreated, clsLegacyMigrated];
   ApplyConfiguredTheme(FConfig.ThemeStyleName);
 
   TServiceLocator.Instance.RegisterService<IConfigurationGenerator>(TConfigurationGenerator.Create(FPaths, FConfig));
@@ -1360,7 +1369,13 @@ begin
   FLastActivityLogWriteTime := 0;
   FRuntime.SyncPhpVersions;
   FRuntime.SyncNodeVersions;
-  if PathsMigrated then
+  if not ConfigLoaded then
+  begin
+    AppendStatus('Configuration is read-only: ' + FConfig.LoadError);
+    ShowMessage('UniWamp could not safely load the configuration.' + sLineBreak + sLineBreak +
+      FConfig.LoadError);
+  end;
+  if ConfigMigrationApplied then
   begin
     FConfig.Save(FPaths);
     FRuntime.GenerateAllConfigs;
@@ -4629,6 +4644,12 @@ var
   OldPhpVersion: string;
   ErrorMessage: string;
 begin
+  if not FConfig.Writable then
+  begin
+    AppendStatus('Configuration is read-only; save refused: ' + FConfig.LoadError);
+    RefreshStatus;
+    Exit;
+  end;
   OldPhpVersion := FConfig.SelectedPhpVersion;
   if not SaveUiIntoState then
     Exit;

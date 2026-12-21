@@ -1052,6 +1052,8 @@ begin
           ReloadConfig := TUniWampConfig.Create;
           try
             ReloadConfig.LoadOrCreate(FPaths);
+            if not ReloadConfig.Writable then
+              raise Exception.Create('Configuration is read-only: ' + ReloadConfig.LoadError);
             VHostManager := TServiceLocator.Instance.GetService<IVHostManager>;
             VHostDocumentRoot := ResolveProjectDocumentRoot(ProjectPath, RelativeDocumentRoot);
             VHostResult := VHostManager.AddVHost(ProjectName, VHostDocumentRoot, '', False);
@@ -1072,7 +1074,8 @@ begin
               VHostEntry.SslKeyFile := '';
               ReloadConfig.AddOrUpdateVHost(VHostEntry);
               try
-                ReloadConfig.Save(FPaths);
+                if not ReloadConfig.Save(FPaths) then
+                  raise Exception.Create('Configuration is read-only: ' + ReloadConfig.LoadError);
               except
                 on E: Exception do
                 begin
@@ -1217,6 +1220,11 @@ begin
   Config := TUniWampConfig.Create;
   try
     Config.LoadOrCreate(FPaths);
+    if not Config.Writable then
+    begin
+      MessageDlg('Configuration is read-only: ' + Config.LoadError, mtError, [mbOK], 0);
+      Exit;
+    end;
     CreateDatabase := (not Assigned(FCreateDatabaseCheck)) or FCreateDatabaseCheck.Checked;
     if MessageDlg(Format('Install %s into the www folder?', [Item.Name]),
       mtConfirmation, [mbYes, mbNo], 0) <> mrYes then

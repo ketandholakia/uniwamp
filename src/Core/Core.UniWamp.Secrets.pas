@@ -18,6 +18,7 @@ function SaveSecret(const Paths: TAppPaths; const Key, Value: string; out ErrorM
 function DeleteSecret(const Paths: TAppPaths; const Key: string; out ErrorMessage: string): Boolean;
 function HasSecret(const Paths: TAppPaths; const Key: string): Boolean;
 function HasSecretInstallMismatch(const Paths: TAppPaths): Boolean;
+function HasUnavailableMariaDbRootPassword(const Paths: TAppPaths): Boolean;
 
 function SyncPasswordKey(const ProfileName: string): string;
 function SyncKeyPassphraseKey(const ProfileName: string): string;
@@ -31,6 +32,18 @@ function SaveConnectionPassword(const Paths: TAppPaths; const ProfileName, Value
 function SaveConnectionKeyPassphrase(const Paths: TAppPaths; const ProfileName, Value: string;
   out ErrorMessage: string): Boolean;
 procedure DeleteAllConnectionSecrets(const Paths: TAppPaths; const ProfileName: string);
+
+type
+  { BR03-R1: injectable seam over the MariaDB root-password secret so migration and
+    recovery paths can be exercised deterministically without touching real storage. }
+  IMariaDbSecretStore = interface
+    ['{2E7C4B18-9A63-4F0D-B5D2-6A1E8C3F7B90}']
+    function ReadRootPassword(const Paths: TAppPaths): string;
+    function WriteRootPassword(const Paths: TAppPaths; const Password: string;
+      out ErrorMessage: string): Boolean;
+  end;
+
+function CreateWindowsMariaDbSecretStore: IMariaDbSecretStore;
 
 implementation
 
@@ -327,6 +340,17 @@ begin
   Result := LoadSecret(Paths, Key) <> '';
 end;
 
+function HasUnavailableMariaDbRootPassword(const Paths: TAppPaths): Boolean;
+var
+  FileName: string;
+begin
+  Result := False;
+  FileName := SecretFileName(Paths);
+  if (FileName = '') or not FileExists(FileName) then
+    Exit;
+  Result := LoadMariaDbRootPassword(Paths) = '';
+end;
+
 function HasSecretInstallMismatch(const Paths: TAppPaths): Boolean;
 var
   InstallHash: string;
@@ -413,6 +437,30 @@ begin
   DeleteSecret(Paths, ConnectionPasswordKey(ProfileName), ErrorMessage);
   DeleteSecret(Paths, ConnectionKeyPassphraseKey(ProfileName), ErrorMessage);
   DeleteAllSyncSecrets(Paths, ProfileName);
+end;
+
+type
+  TWindowsMariaDbSecretStore = class(TInterfacedObject, IMariaDbSecretStore)
+  public
+    function ReadRootPassword(const Paths: TAppPaths): string;
+    function WriteRootPassword(const Paths: TAppPaths; const Password: string;
+      out ErrorMessage: string): Boolean;
+  end;
+
+function TWindowsMariaDbSecretStore.ReadRootPassword(const Paths: TAppPaths): string;
+begin
+  Result := LoadMariaDbRootPassword(Paths);
+end;
+
+function TWindowsMariaDbSecretStore.WriteRootPassword(const Paths: TAppPaths;
+  const Password: string; out ErrorMessage: string): Boolean;
+begin
+  Result := SaveMariaDbRootPassword(Paths, Password, ErrorMessage);
+end;
+
+function CreateWindowsMariaDbSecretStore: IMariaDbSecretStore;
+begin
+  Result := TWindowsMariaDbSecretStore.Create;
 end;
 
 end.

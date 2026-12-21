@@ -5,9 +5,19 @@ interface
 uses
   System.Generics.Collections,
   System.SysUtils,
-  Core.UniWamp.Paths;
+  Core.UniWamp.Paths,
+  Core.UniWamp.Secrets;
+
+function CurrentConfigSchemaVersion: Integer;
 
 type
+  { BR03-R1: injectable seam over the atomic configuration writer. Production
+    code leaves this nil and keeps using AtomicWriteTextFile unchanged. }
+  IConfigPersistence = interface
+    ['{B4D1A7C2-5E38-4C9A-8F26-1D9B3E5C7A04}']
+    function WriteTextFile(const FileName, Content: string; Encoding: TEncoding;
+      const BackupFileName: string; out ErrorMessage: string): Boolean;
+  end;
   TVHostEntry = record
     ServerName: string;
     ServerAliases: string;
@@ -78,6 +88,17 @@ type
   // in this record or in uniwamp.json. They are persisted separately, DPAPI-encrypted,
   // via Core.UniWamp.Secrets (SaveSyncSecret/LoadSyncSecret), keyed by profile Name.
 
+  TConfigLoadState = (
+    clsNotLoaded,
+    clsMissingCreated,
+    clsCurrent,
+    clsLegacyMigrated,
+    clsLegacyMigrationRequired,
+    clsReadOnlyFutureSchema,
+    clsRejectedLoad,
+    clsLoadFailed
+  );
+
   TUniWampConfig = class
   private
     FVHosts: TList<TVHostEntry>;
@@ -88,6 +109,16 @@ type
     FNodeVersions: TList<string>;
     FConnectionProfiles: TList<TConnectionProfile>;
     FSyncProfiles: TList<TSyncProfile>;
+    FLoadState: TConfigLoadState;
+    FLoadError: string;
+    FLastMigrationFailed: Boolean;
+    FPersistence: IConfigPersistence;
+    FSecretStore: IMariaDbSecretStore;
+    function IsWritable: Boolean;
+    function SaveInternal(const Paths: TAppPaths; out ErrorMessage: string): Boolean;
+    function LoadProtectedRootPassword(const Paths: TAppPaths): string;
+    function SaveProtectedRootPassword(const Paths: TAppPaths; const Password: string;
+      out ErrorMessage: string): Boolean;
   public
     HttpPort: Integer;
     HttpsPort: Integer;
@@ -114,10 +145,17 @@ type
     LastMigrationMessage: string;
     LastSyncUploadProfile: string;
     LastSyncDownloadProfile: string;
+    property LoadState: TConfigLoadState read FLoadState;
+    property Writable: Boolean read IsWritable;
+    property LoadError: string read FLoadError;
+    property LastMigrationFailed: Boolean read FLastMigrationFailed;
+    property Persistence: IConfigPersistence read FPersistence write FPersistence;
+    property SecretStore: IMariaDbSecretStore read FSecretStore write FSecretStore;
     constructor Create;
     destructor Destroy; override;
     function LoadOrCreate(const Paths: TAppPaths): Boolean;
-    procedure Save(const Paths: TAppPaths);
+    function Save(const Paths: TAppPaths): Boolean; overload;
+    function Save(const Paths: TAppPaths; out ErrorMessage: string): Boolean; overload;
     procedure SetDefaults(const Paths: TAppPaths);
     procedure ReplaceApacheModules(const Modules: TArray<string>);
     function ApacheModules: TArray<string>;
@@ -150,14 +188,152 @@ uses
   System.IOUtils,
   System.StrUtils,
   System.JSON,
-  Core.UniWamp.AtomicFile,
-  Core.UniWamp.Secrets;
+  Core.UniWamp.AtomicFile;
 
 const
   CurrentConfigVersion = 3;
   SecretPortabilityHint =
     'Protected secrets are bound to this UniWamp installation. If you moved the app folder or copied ' +
     'the install to another machine, re-enter the MariaDB root password and sync credentials.';
+
+function CurrentConfigSchemaVersion: Integer;
+begin
+  Result := CurrentConfigVersion;
+end;
+
+function TryGetStrictConfigVersion(Root: TJSONObject; out Version: Integer;
+  out Problem: string): Boolean;
+var
+  Value: TJSONValue;
+  Number: TJSONNumber;
+  FloatValue: Double;
+begin
+  Result := False;
+  Version := 0;
+  Problem := '';
+  Value := Root.GetValue('configVersion');
+  if not Assigned(Value) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if not (Value is TJSONNumber) then
+  begin
+    Problem := 'configVersion is not a number';
+    Exit;
+  end;
+  Number := TJSONNumber(Value);
+  FloatValue := Number.AsDouble;
+  if (FloatValue < 1) or (Frac(FloatValue) <> 0) or (FloatValue > MaxInt) then
+  begin
+    Problem := Format('configVersion %s is invalid', [Number.ToString]);
+    Exit;
+  end;
+  Version := Trunc(FloatValue);
+  Result := True;
+end;
+
+function ConfigJsonHasLegacyCredentialKey(Root: TJSONObject): Boolean;
+var
+  Value: TJSONValue;
+begin
+  Value := Root.GetValue('mariaDbRootPassword');
+  Result := Assigned(Value);
+end;
+
+function ConfigJsonHasNonEmptyLegacyCredential(Root: TJSONObject): Boolean;
+var
+  Value: TJSONValue;
+begin
+  Result := False;
+  Value := Root.GetValue('mariaDbRootPassword');
+  if Value is TJSONString then
+    Result := TJSONString(Value).Value <> ''
+  else
+    Result := Assigned(Value) and not (Value is TJSONNull);
+end;
+
+function InspectOnDiskConfig(const Paths: TAppPaths; out Version: Integer;
+  out HasLegacyCredential: Boolean; out Problem: string): Boolean;
+var
+  Text: string;
+  ParsedValue: TJSONValue;
+  ParsedRoot: TJSONObject;
+begin
+  Result := False;
+  Version := 0;
+  HasLegacyCredential := False;
+  Problem := '';
+  if not FileExists(Paths.AppConfigFile) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  try
+    Text := TFile.ReadAllText(Paths.AppConfigFile, TEncoding.UTF8);
+  except
+    on E: Exception do
+    begin
+      Problem := 'existing configuration could not be read: ' + E.Message;
+      Exit;
+    end;
+  end;
+  ParsedValue := TJSONObject.ParseJSONValue(Text);
+  if ParsedValue = nil then
+  begin
+    Problem := 'existing configuration is not valid JSON';
+    Exit;
+  end;
+  try
+    if not (ParsedValue is TJSONObject) then
+    begin
+      Problem := 'existing configuration root is not a JSON object';
+      Exit;
+    end;
+    ParsedRoot := TJSONObject(ParsedValue);
+    if not TryGetStrictConfigVersion(ParsedRoot, Version, Problem) then
+      Exit;
+    if Version > CurrentConfigVersion then
+    begin
+      Problem := Format(
+        'existing configuration uses schema version %d, newer than supported version %d',
+        [Version, CurrentConfigVersion]);
+      Version := 0;
+      Exit;
+    end;
+    HasLegacyCredential := ConfigJsonHasNonEmptyLegacyCredential(ParsedRoot);
+    Result := True;
+  finally
+    ParsedValue.Free;
+  end;
+end;
+
+function FileContainsLegacyCredential(const FileName: string): Boolean;
+var
+  Text: string;
+  ParsedValue: TJSONValue;
+begin
+  Result := False;
+  if not FileExists(FileName) then
+    Exit;
+  try
+    Text := TFile.ReadAllText(FileName, TEncoding.UTF8);
+    ParsedValue := TJSONObject.ParseJSONValue(Text);
+    if ParsedValue = nil then
+    begin
+      Result := Pos('"mariaDbRootPassword"', Text) > 0;
+      Exit;
+    end;
+    try
+      Result := (ParsedValue is TJSONObject) and
+        ConfigJsonHasNonEmptyLegacyCredential(TJSONObject(ParsedValue));
+    finally
+      ParsedValue.Free;
+    end;
+  except
+    Result := False;
+  end;
+end;
 
 function NormalizePortablePath(const PathValue: string): string;
 begin
@@ -467,12 +643,26 @@ begin
   SetPhpSettingDefault('post_max_size', '32M');
   SetPhpSettingDefault('max_execution_time', '120');
   SetPhpSettingDefault('max_input_vars', '3000');
+  FLoadError := '';
+  FLastMigrationFailed := False;
+  if FileExists(Paths.AppConfigFile) then
+  begin
+    FLoadState := clsNotLoaded;
+    FLoadError := Format(
+      'Configuration file %s already exists; default initialization did not authorize overwriting it.',
+      [Paths.AppConfigFile]);
+  end
+  else
+  begin
+    FLoadState := clsMissingCreated;
+  end;
 end;
 
 function TUniWampConfig.LoadOrCreate(const Paths: TAppPaths): Boolean;
 var
   JsonText: string;
   Root: TJSONObject;
+  ParsedValue: TJSONValue;
   PhpArray: TJSONArray;
   PhpExtensionsArray: TJSONArray;
   PhpSettingsObject: TJSONObject;
@@ -495,12 +685,34 @@ var
   InvalidConfigFile: string;
   SecretError: string;
   LegacyPasswordValue: TJSONValue;
+  Version: Integer;
+  VersionProblem: string;
+  ProtectedPassword: string;
+  LoadedBefore: Boolean;
 begin
+  Result := False;
+  LoadedBefore := FLoadState in [clsMissingCreated, clsCurrent, clsLegacyMigrated];
   LastMigrationMessage := '';
-  SetDefaults(Paths);
+  FLoadError := '';
+  FLastMigrationFailed := False;
+  if not LoadedBefore then
+  begin
+    SetDefaults(Paths);
+    FLoadError := '';
+    FLoadState := clsNotLoaded;
+  end;
+
   if not FileExists(Paths.AppConfigFile) then
   begin
-    Save(Paths);
+    FLoadState := clsMissingCreated;
+    if not SaveInternal(Paths, SecretError) then
+    begin
+      FLoadState := clsLoadFailed;
+      FLoadError := Format(
+        'Configuration file %s could not be created: %s',
+        [Paths.AppConfigFile, SecretError]);
+      Exit(False);
+    end;
     Result := True;
     Exit;
   end;
@@ -508,29 +720,84 @@ begin
   InvalidConfigFile := Paths.AppConfigFile + '.invalid';
   try
     JsonText := TFile.ReadAllText(Paths.AppConfigFile, TEncoding.UTF8);
-    Root := TJSONObject.ParseJSONValue(JsonText) as TJSONObject;
   except
     on E: Exception do
     begin
-      TFile.Copy(Paths.AppConfigFile, InvalidConfigFile, True);
-      LastMigrationMessage := Format(
-        'Configuration was unreadable and has been backed up to %s: %s',
-        [InvalidConfigFile, E.Message]);
-      Save(Paths);
-      Result := True;
-      Exit;
+      FLoadState := clsLoadFailed;
+      FLoadError := Format(
+        'Configuration file %s could not be read and was not modified: %s',
+        [Paths.AppConfigFile, E.Message]);
+      Exit(False);
     end;
   end;
-  if not Assigned(Root) then
-  begin
-    TFile.Copy(Paths.AppConfigFile, InvalidConfigFile, True);
-    LastMigrationMessage := Format(
-      'Configuration was invalid JSON and has been backed up to %s.',
-      [InvalidConfigFile]);
-    Save(Paths);
-    Result := True;
-    Exit;
+
+  ParsedValue := nil;
+  try
+    ParsedValue := TJSONObject.ParseJSONValue(JsonText);
+  except
+    on E: Exception do
+      ParsedValue := nil;
   end;
+
+  if ParsedValue = nil then
+  begin
+    try
+      TFile.Copy(Paths.AppConfigFile, InvalidConfigFile, True);
+    except
+      on E: Exception do ;
+    end;
+    FLoadState := clsRejectedLoad;
+    FLoadError := Format(
+      'Configuration file %s contains malformed JSON and was left unchanged. ' +
+      'Fix or restore the file, then restart UniWamp. Configuration saving is disabled.',
+      [Paths.AppConfigFile]);
+    Exit(False);
+  end;
+
+  if not (ParsedValue is TJSONObject) then
+  begin
+    ParsedValue.Free;
+    try
+      TFile.Copy(Paths.AppConfigFile, InvalidConfigFile, True);
+    except
+      on E: Exception do ;
+    end;
+    FLoadState := clsRejectedLoad;
+    FLoadError := Format(
+      'Configuration file %s has an unsupported root structure (expected a JSON object) and was left unchanged. ' +
+      'Fix or restore the file, then restart UniWamp. Configuration saving is disabled.',
+      [Paths.AppConfigFile]);
+    Exit(False);
+  end;
+
+  Root := TJSONObject(ParsedValue);
+  if not TryGetStrictConfigVersion(Root, Version, VersionProblem) then
+  begin
+    Root.Free;
+    FLoadState := clsRejectedLoad;
+    FLoadError := Format(
+      'Configuration file %s has an invalid configuration version (%s) and was left unchanged. ' +
+      'Fix or restore the file, then restart UniWamp. Configuration saving is disabled.',
+      [Paths.AppConfigFile, VersionProblem]);
+    Exit(False);
+  end;
+
+  if Version > CurrentConfigVersion then
+  begin
+    Root.Free;
+    FLoadState := clsReadOnlyFutureSchema;
+    FLoadError := Format(
+      'Configuration file %s uses schema version %d, but this UniWamp build supports up to version %d. ' +
+      'The file was left unchanged and is read-only; use a newer UniWamp build or restore an older configuration.',
+      [Paths.AppConfigFile, Version, CurrentConfigVersion]);
+    Exit(False);
+  end;
+
+  if Version < CurrentConfigVersion then
+    FLoadState := clsLegacyMigrationRequired
+  else
+    FLoadState := clsCurrent;
+
   try
     HttpPort := ReadIntegerOrDefault(Root, 'httpPort', HttpPort);
     HttpsPort := ReadIntegerOrDefault(Root, 'httpsPort', HttpsPort);
@@ -717,7 +984,7 @@ begin
     Migrated := False;
     MigratedCount := 0;
 
-    if ReadConfigVersionOrDefault(Root, 0) <> CurrentConfigVersion then
+    if Version <> CurrentConfigVersion then
     begin
       Inc(MigratedCount);
       Migrated := True;
@@ -912,34 +1179,140 @@ begin
           [MigratedCount, OldAppRoot, Paths.AppRoot]);
     end;
 
+    if Assigned(LegacyPasswordValue) and (MariaDbRootPassword <> '') then
+    begin
+      ProtectedPassword := LoadProtectedRootPassword(Paths);
+      if ProtectedPassword = '' then
+      begin
+        if not SaveProtectedRootPassword(Paths, MariaDbRootPassword, SecretError) then
+        begin
+          FLastMigrationFailed := True;
+          FLoadState := clsLegacyMigrationRequired;
+          FLoadError := Format(
+            'Configuration file %s could not be migrated: the legacy plaintext MariaDB root password ' +
+            'could not be moved into protected local storage (%s). The existing configuration file was left ' +
+            'unchanged so the migration can be retried on the next start. Configuration saving is disabled ' +
+            'for this session.',
+            [Paths.AppConfigFile, SecretError]);
+          Exit(False);
+        end;
+        ProtectedPassword := LoadProtectedRootPassword(Paths);
+        if not SameStr(ProtectedPassword, MariaDbRootPassword) then
+        begin
+          FLastMigrationFailed := True;
+          FLoadState := clsLegacyMigrationRequired;
+          FLoadError := Format(
+            'Configuration file %s could not be migrated: the legacy MariaDB root password was written to ' +
+            'protected local storage but could not be verified by reading it back. The existing configuration ' +
+            'file was left unchanged so the migration can be retried on the next start. Configuration saving ' +
+            'is disabled for this session.',
+            [Paths.AppConfigFile]);
+          Exit(False);
+        end;
+        LastMigrationMessage := 'Migrated MariaDB root password into protected local storage.';
+      end
+      else if not SameStr(ProtectedPassword, MariaDbRootPassword) then
+      begin
+        MariaDbRootPassword := ProtectedPassword;
+        LastMigrationMessage :=
+          'Legacy plaintext MariaDB root password in the configuration differed from the existing protected ' +
+          'credential; the protected credential was kept and the plaintext copy was removed from the configuration.';
+      end
+      else
+        LastMigrationMessage := 'Legacy plaintext MariaDB root password already exists in protected local storage; ' +
+          'the plaintext copy was removed from the configuration.';
+    end;
+
     if Migrated then
     begin
       if LastMigrationMessage = '' then
         LastMigrationMessage := Format(
           'Configuration was updated for the current UniWamp installation at %s.',
           [Paths.AppRoot]);
-      Save(Paths);
-    end;
-    if Assigned(LegacyPasswordValue) and (MariaDbRootPassword <> '') then
-    begin
-      if SaveMariaDbRootPassword(Paths, MariaDbRootPassword, SecretError) then
+      if not SaveInternal(Paths, SecretError) then
       begin
-        MariaDbRootPassword := '';
-        LastMigrationMessage := 'Migrated MariaDB root password into protected local storage.';
-        Save(Paths);
+        FLastMigrationFailed := True;
+        FLoadState := clsLoadFailed;
+        FLoadError := Format(
+          'Configuration file %s could not be updated after migrating the configuration (%s). ' +
+          'A migrated protected credential, if any, was already stored; restart UniWamp to retry updating the ' +
+          'configuration file. Configuration saving is disabled for this session.',
+          [Paths.AppConfigFile, SecretError]);
+        Exit(False);
       end;
-    end;
+      FLoadState := clsLegacyMigrated;
+    end
+    else
+      FLoadState := clsCurrent;
+
     if MariaDbRootPassword = '' then
-      MariaDbRootPassword := LoadMariaDbRootPassword(Paths);
-    if (MariaDbRootPassword = '') and HasSecretInstallMismatch(Paths) and (LastMigrationMessage = '') then
-      LastMigrationMessage := SecretPortabilityHint;
+      MariaDbRootPassword := LoadProtectedRootPassword(Paths);
+    if (MariaDbRootPassword = '') and
+      ((not Assigned(FSecretStore) and HasUnavailableMariaDbRootPassword(Paths)) or
+       HasSecretInstallMismatch(Paths)) and
+      (Pos(SecretPortabilityHint, LastMigrationMessage) = 0) then
+    begin
+      if LastMigrationMessage = '' then
+        LastMigrationMessage := SecretPortabilityHint
+      else
+        LastMigrationMessage := LastMigrationMessage + ' ' + SecretPortabilityHint;
+    end;
     Result := Migrated;
   finally
     Root.Free;
   end;
 end;
 
-procedure TUniWampConfig.Save(const Paths: TAppPaths);
+function TUniWampConfig.LoadProtectedRootPassword(const Paths: TAppPaths): string;
+begin
+  if Assigned(FSecretStore) then
+    Result := FSecretStore.ReadRootPassword(Paths)
+  else
+    Result := LoadMariaDbRootPassword(Paths);
+end;
+
+function TUniWampConfig.SaveProtectedRootPassword(const Paths: TAppPaths;
+  const Password: string; out ErrorMessage: string): Boolean;
+begin
+  if Assigned(FSecretStore) then
+    Result := FSecretStore.WriteRootPassword(Paths, Password, ErrorMessage)
+  else
+    Result := SaveMariaDbRootPassword(Paths, Password, ErrorMessage);
+end;
+
+function TUniWampConfig.IsWritable: Boolean;
+begin
+  Result := FLoadState in [clsMissingCreated, clsCurrent, clsLegacyMigrated];
+end;
+
+function TUniWampConfig.Save(const Paths: TAppPaths): Boolean;
+var
+  ErrorMessage: string;
+begin
+  Result := Save(Paths, ErrorMessage);
+end;
+
+function TUniWampConfig.Save(const Paths: TAppPaths; out ErrorMessage: string): Boolean;
+begin
+  ErrorMessage := '';
+  if not IsWritable then
+  begin
+    case FLoadState of
+      clsNotLoaded:
+        ErrorMessage := 'Configuration was not loaded; saving is refused. Load the configuration before saving.';
+      clsReadOnlyFutureSchema:
+        ErrorMessage := 'Configuration saving is refused because the loaded file uses a newer schema: ' + FLoadError;
+      clsLegacyMigrationRequired:
+        ErrorMessage := 'Configuration saving is refused because legacy migration did not complete: ' + FLoadError;
+    else
+      ErrorMessage := 'Configuration saving is refused because the configuration load did not complete: ' + FLoadError;
+    end;
+    Exit(False);
+  end;
+  Result := SaveInternal(Paths, ErrorMessage);
+end;
+
+function TUniWampConfig.SaveInternal(const Paths: TAppPaths; out ErrorMessage: string): Boolean;
 var
   Root: TJSONObject;
   PhpArray: TJSONArray;
@@ -957,7 +1330,25 @@ var
   Obj: TJSONObject;
   JsonText: string;
   BackupFile: string;
+  WriteBackup: string;
+  PersistError: string;
+  OnDiskVersion: Integer;
+  OnDiskHasLegacyCredential: Boolean;
+  OnDiskProblem: string;
 begin
+  Result := False;
+  ErrorMessage := '';
+  if not InspectOnDiskConfig(Paths, OnDiskVersion, OnDiskHasLegacyCredential, OnDiskProblem) then
+  begin
+    ErrorMessage := Format(
+      'Configuration file %s was not replaced because the existing file is unsafe to overwrite: %s. ' +
+      'Restore or fix the file, then restart UniWamp.',
+      [Paths.AppConfigFile, OnDiskProblem]);
+    FLoadState := clsRejectedLoad;
+    FLoadError := ErrorMessage;
+    Exit(False);
+  end;
+
   Root := TJSONObject.Create;
   try
     Root.AddPair('httpPort', TJSONNumber.Create(HttpPort));
@@ -1088,7 +1479,42 @@ begin
 
     JsonText := Root.Format(2);
     BackupFile := Paths.AppConfigFile + '.bak';
-    AtomicWriteTextFile(Paths.AppConfigFile, JsonText, TEncoding.UTF8, BackupFile);
+    if OnDiskHasLegacyCredential then
+      WriteBackup := ''
+    else
+      WriteBackup := BackupFile;
+    if Assigned(FPersistence) then
+    begin
+      if not FPersistence.WriteTextFile(Paths.AppConfigFile, JsonText, TEncoding.UTF8,
+        WriteBackup, PersistError) then
+      begin
+        ErrorMessage := Format('Configuration file %s could not be written: %s',
+          [Paths.AppConfigFile, PersistError]);
+        Exit(False);
+      end;
+    end
+    else
+    begin
+      try
+        AtomicWriteTextFile(Paths.AppConfigFile, JsonText, TEncoding.UTF8, WriteBackup);
+      except
+        on E: Exception do
+        begin
+          ErrorMessage := Format('Configuration file %s could not be written: %s',
+            [Paths.AppConfigFile, E.Message]);
+          Exit(False);
+        end;
+      end;
+    end;
+    if FileContainsLegacyCredential(BackupFile) then
+    begin
+      try
+        TFile.Delete(BackupFile);
+      except
+        on E: Exception do ;
+      end;
+    end;
+    Result := True;
   finally
     Root.Free;
   end;

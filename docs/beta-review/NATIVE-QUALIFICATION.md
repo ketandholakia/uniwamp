@@ -182,3 +182,38 @@ exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behav
 - **NQ-13 — Native XML parse.** Parse generated `.ffs_gui` and `.ffs_batch` with a native XML parser including double-quote, Unicode and space-containing paths; confirm both variants and policy values.
   - Reason for deferral: DUnitX MSXML DOM test was unstable in the console runner; external PowerShell `[xml]` parse of generated fixtures passed for root/Left/Right, and full native qualification remains open.
   - BR02-R1 local status: an MSXML 6 late-bound COM test still crashed inside `oleaut32.dll` in this sandbox and was removed; `TestXmlWithQuotesAndApostrophesParsesSemantically` now parses both generated files with a strict test-local XML parser (tag nesting, quoted attributes, entity decoding, no double escaping) and confirms paths/excludes containing `"`, `'`, `&`, `<`, `>` round-trip semantically. Native parser/FreeFileSync acceptance remains open.
+
+## BR03 Native Qualification Items (open, release-blocking)
+
+- **NQ-14 — Real atomic configuration replacement and migration on a native filesystem.** On a
+  qualified Windows host (normal `ReplaceFile`/file ACLs), run first-run creation, legacy v1/v2
+  migration, relative-path and moved-install-root migration, failed persistence and retry, and
+  shutdown save; confirm version 3 is written, original bytes survive failure, no plaintext `.bak`
+  is created, and ConfigHarness `RelativePathMigration` passes.
+  - Reason for deferral: sandbox denies `ReplaceFile` with Win32 error 5; DUnitX covers migration
+    logic with injected persistence; ConfigHarness fails at the real atomic save.
+- **NQ-15 — Rejected file handling on a native host.** Confirm future-schema, malformed, invalid
+  version and non-object files are rejected read-only, preserved byte-for-byte (with `.invalid`
+  copy where specified), refused for Save/SetDefaults/shutdown, and produce no backup.
+  - Reason for deferral: source-level behavior is covered with deterministic doubles in isolation
+    directories; operator UI and real concurrent editor writes need a native desktop run.
+- **NQ-16 — UI lifecycle and reload messaging.** Visually confirm read-only state messaging after
+  rejected load/failed reload, unchanged reload silence, migration success/failure messages, and
+  that shutdown does not overwrite a rejected file.
+  - Reason for deferral: UI requires a desktop session; not verified in sandbox.
+- **NQ-17 — Real DPAPI credential migration, conflict and interruption recovery.** With a
+  disposable Windows profile and real protected store: migrate a legacy password, verify saved
+  config has no plaintext, induce store write/read/readback/replacement failures, confirm retry
+  reuses a stored credential without rewriting it, and confirm a differing existing credential is
+  never overwritten and the conflict is reported.
+  - Reason for deferral: tests use the in-memory secret store; real DPAPI failure injection and
+    machine-move behavior are not reproducible in this sandbox.
+- **NQ-18 — Portability edge cases.** Deterministic source coverage now exists for Unicode and
+  space-containing application roots, external `www` paths and an unavailable protected credential
+  (including the portability hint after migration). Native qualification still needs to verify a
+  real undecryptable machine-bound DPAPI credential after moving/copying to another machine;
+  confirm paths normalize/resolve correctly on the native target, external projects are preserved,
+  and credentials are re-entered via the documented conflict/portability flow.
+  - Reason for deferral: parser/path helpers, conflict logic and a garbage/undecryptable credential
+  file are unit-tested deterministically; a real cross-machine DPAPI blob transfer requires a
+  native Windows qualification run.
