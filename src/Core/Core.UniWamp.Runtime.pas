@@ -10,6 +10,8 @@ uses
   Core.UniWamp.Config,
   Core.UniWamp.ApacheManager,
   Core.UniWamp.MariaDbManager,
+  Core.UniWamp.Recovery,
+  Core.UniWamp.PhpSwitchTransaction,
   Core.UniWamp.ServiceLifecycle,
   Core.UniWamp.Types,
   Core.UniWamp.Interfaces,
@@ -29,6 +31,7 @@ type
     FMariaDbManager: IMariaDbManager;
     FServiceGate: TServiceOperationGate;
     function ApacheModuleForSelectedPhp: string;
+    function ApacheModuleForVersion(const Version: string): string;
     function ResolvePortablePath(const PathValue: string): string;
     function CmderExe: string;
     function WindowsTerminalExe: string;
@@ -86,6 +89,11 @@ type
     function PrepareUpdateStagingArea(const PackageName: string; out StagingDir: string; out ErrorMessage: string): Boolean;
     function CreateUpdateRollbackSnapshot(const StagingDir, SnapshotName: string; out SnapshotDir: string; out ErrorMessage: string): Boolean;
     function RollbackUpdateStagingArea(const SnapshotDir, RestoreDir: string; out ErrorMessage: string): Boolean;
+    function RecoverInterruptedOperations: TRecoveryResult;
+    function HasPendingRecovery: Boolean;
+    function IsMaintenanceBusy: Boolean;
+    function SwitchPhpVersion(const NewVersion: string; const IsCancelled: TPhpSwitchBoolFunc = nil;
+      const AfterPhase: TPhpSwitchPhaseEvent = nil): TPhpSwitchReport;
 
     function LaunchUrl(const Url: string): TRuntimeActionResult;
     function LaunchComposerInWorkingDir(const WorkingDir: string): TRuntimeActionResult;
@@ -1075,11 +1083,23 @@ end;
 function TUniWampRuntime.PromoteStagedUpdate(const StagingDir, TargetDir: string;
   out BackupDir, ErrorMessage: string; ForceFailureAfterBackup: Boolean): Boolean;
 begin
-  with TPackageManager.Create(FPaths) do
+  Result := False;
+  ErrorMessage := '';
+  BackupDir := '';
+  if not FServiceGate.TryEnterMaintenance then
+  begin
+    ErrorMessage := 'Another service or maintenance operation is already in progress.';
+    Exit;
+  end;
   try
-    Result := PromoteStagedUpdate(StagingDir, TargetDir, BackupDir, ErrorMessage, ForceFailureAfterBackup);
+    with TPackageManager.Create(FPaths) do
+    try
+      Result := PromoteStagedUpdate(StagingDir, TargetDir, BackupDir, ErrorMessage, ForceFailureAfterBackup);
+    finally
+      Free;
+    end;
   finally
-    Free;
+    FServiceGate.LeaveMaintenance;
   end;
 end;
 
@@ -1129,11 +1149,227 @@ end;
 function TUniWampRuntime.RollbackUpdateStagingArea(const SnapshotDir, RestoreDir: string;
   out ErrorMessage: string): Boolean;
 begin
-  with TPackageManager.Create(FPaths) do
+  Result := False;
+  ErrorMessage := '';
+  if not FServiceGate.TryEnterMaintenance then
+  begin
+    ErrorMessage := 'Another service or maintenance operation is already in progress.';
+    Exit;
+  end;
   try
-    Result := RollbackUpdateStagingArea(SnapshotDir, RestoreDir, ErrorMessage);
+    with TPackageManager.Create(FPaths) do
+    try
+      Result := RollbackUpdateStagingArea(SnapshotDir, RestoreDir, ErrorMessage,
+        function: Boolean
+        begin
+          Result := ApacheIsRunning or MariaDbIsRunning;
+        end);
+    finally
+      Free;
+    end;
   finally
-    Free;
+    FServiceGate.LeaveMaintenance;
+  end;
+end;
+
+function TUniWampRuntime.ApacheModuleForVersion(const Version: string): string;
+var
+  Candidates: TArray<string>;
+  PhpDir: string;
+begin
+  PhpDir := TPath.Combine(FPaths.PhpDir, Version);
+  if TDirectory.Exists(PhpDir) then
+  begin
+    Candidates := TDirectory.GetFiles(PhpDir, 'php*apache2_4.dll');
+    if Length(Candidates) > 0 then
+      Exit(Candidates[0]);
+  end;
+  Result := TPath.Combine(PhpDir, 'php8apache2_4.dll');
+  if not FileExists(Result) then
+    Result := TPath.Combine(PhpDir, 'php7apache2_4.dll');
+end;
+
+function TUniWampRuntime.HasPendingRecovery: Boolean;
+begin
+  Result := TFile.Exists(RecoveryJournalPath(FPaths));
+end;
+
+function TUniWampRuntime.IsMaintenanceBusy: Boolean;
+begin
+  Result := FServiceGate.IsBusy;
+end;
+
+function TUniWampRuntime.RecoverInterruptedOperations: TRecoveryResult;
+begin
+  if not FServiceGate.TryEnterMaintenance then
+  begin
+    Result.Performed := False;
+    Result.Success := False;
+    Result.Summary := 'Recovery was not performed: another operation is in progress.';
+    Result.Report.PrimaryError := Result.Summary;
+    Exit;
+  end;
+  try
+    RecoverInterruptedOperation(FPaths, Result);
+  finally
+    FServiceGate.LeaveMaintenance;
+  end;
+end;
+
+function TUniWampRuntime.SwitchPhpVersion(const NewVersion: string;
+  const IsCancelled: TPhpSwitchBoolFunc; const AfterPhase: TPhpSwitchPhaseEvent): TPhpSwitchReport;
+var
+  Txn: TPhpSwitchTransaction;
+  OldVersion: string;
+  CandidateDir: string;
+begin
+  Result.Success := False;
+  Result.Cancelled := False;
+  Result.Changed := False;
+  Result.RolledBack := False;
+  Result.RollbackComplete := False;
+  Result.RecoveryRequired := False;
+  Result.CleanupPending := False;
+  Result.LastDurablePhase := '';
+  Result.PrimaryError := '';
+  Result.SecondaryError := '';
+  Result.CleanupError := '';
+  if not FServiceGate.TryEnterMaintenance then
+  begin
+    Result.PrimaryError := 'Another service or maintenance operation is already in progress.';
+    Exit;
+  end;
+  try
+    OldVersion := FConfig.SelectedPhpVersion;
+    CandidateDir := TPath.Combine(FPaths.PhpDir, NewVersion);
+    Txn := TPhpSwitchTransaction.Create(FPaths, FConfig, OldVersion, NewVersion);
+    try
+      Txn.CandidateDir := CandidateDir;
+      Txn.IsCancelled := IsCancelled;
+      Txn.AfterPhase := AfterPhase;
+      Txn.ValidateCandidate := function(const CandidateVersion, Dir: string;
+        out ErrorMessage: string): Boolean
+      var
+        PhpExe: string;
+        ModulePath: string;
+      begin
+        Result := False;
+        ErrorMessage := '';
+        if Trim(CandidateVersion) = '' then
+        begin
+          ErrorMessage := 'Select a PHP runtime version before switching.';
+          Exit;
+        end;
+        if not TDirectory.Exists(Dir) then
+        begin
+          ErrorMessage := 'Candidate PHP directory was not found: ' + Dir;
+          Exit;
+        end;
+        PhpExe := TPath.Combine(Dir, 'php.exe');
+        if not FileExists(PhpExe) then
+        begin
+          ErrorMessage := 'Candidate PHP runtime does not contain php.exe: ' + Dir;
+          Exit;
+        end;
+        ModulePath := ApacheModuleForVersion(CandidateVersion);
+        if not FileExists(ModulePath) then
+        begin
+          ErrorMessage := 'Candidate PHP runtime does not contain the Apache module: ' + Dir;
+          Exit;
+        end;
+        Result := True;
+      end;
+      Txn.StageGeneration := function(const StagingDir: string;
+        out ErrorMessage: string): Boolean
+      var
+        Generator: TConfigurationGenerator;
+      begin
+        Result := False;
+        ErrorMessage := '';
+        try
+          TTemplateRenderer.EnsureDefaultTemplates(FPaths);
+          Generator := TConfigurationGenerator.Create(FPaths, FConfig);
+          try
+            Generator.SetOutputDirectory(StagingDir);
+            Generator.GeneratePhpConfig(CandidateDir);
+            Generator.GenerateVHostConfig;
+            Generator.GenerateApacheConfig(ApacheModuleDir, ApacheModuleForVersion(NewVersion));
+            Generator.GenerateMariaDbConfig;
+          finally
+            Generator.Free;
+          end;
+          Result := True;
+        except
+          on E: Exception do
+            ErrorMessage := 'Staged configuration generation failed: ' + E.Message;
+        end;
+      end;
+      Txn.SaveConfiguration := function(out ErrorMessage: string): Boolean
+      begin
+        Result := FConfig.Save(FPaths, ErrorMessage);
+        if not Result then
+          ErrorMessage := 'Configuration save failed: ' + ErrorMessage;
+      end;
+      Txn.VerifySelection := function(const ExpectedVersion: string;
+        out ErrorMessage: string): Boolean
+      var
+        OnDisk: TUniWampConfig;
+      begin
+        Result := False;
+        ErrorMessage := '';
+        if not SameText(FConfig.SelectedPhpVersion, ExpectedVersion) then
+        begin
+          ErrorMessage := 'In-memory PHP selection does not match the requested version.';
+          Exit;
+        end;
+        OnDisk := TUniWampConfig.Create;
+        try
+          if not OnDisk.LoadOrCreate(FPaths) then
+          begin
+            ErrorMessage := 'Persisted configuration could not be reloaded: ' + OnDisk.LoadError;
+            Exit;
+          end;
+          if not SameText(OnDisk.SelectedPhpVersion, ExpectedVersion) then
+          begin
+            ErrorMessage := 'Persisted PHP selection does not match the requested version.';
+            Exit;
+          end;
+          Result := True;
+        finally
+          OnDisk.Free;
+        end;
+      end;
+      Txn.IsApacheRunning := function: Boolean
+      begin
+        Result := ApacheIsRunning;
+      end;
+      Txn.StopApache := function(out ErrorMessage: string): Boolean
+      var
+        Action: TRuntimeActionResult;
+      begin
+        Action := FApacheManager.Stop;
+        ErrorMessage := Action.Message;
+        Result := Action.Success;
+      end;
+      Txn.StartApache := function(out ErrorMessage: string): Boolean
+      var
+        Action: TRuntimeActionResult;
+      begin
+        Action := FApacheManager.Start;
+        ErrorMessage := Action.Message;
+        Result := Action.Success;
+      end;
+      Txn.WaitApacheReady := function(out ErrorMessage: string): Boolean
+      begin
+        ErrorMessage := '';
+        Result := True;
+      end;
+      Result := Txn.Execute;
+    finally
+      Txn.Free;
+    end;
+  finally
+    FServiceGate.LeaveMaintenance;
   end;
 end;
 

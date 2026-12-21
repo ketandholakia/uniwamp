@@ -99,11 +99,15 @@ type
     FLock: TCriticalSection;
     FOwnerRole: TServiceRole;
     FBusy: Boolean;
+    FMaintenance: Boolean;
   public
     constructor Create;
     destructor Destroy; override;
     function TryEnterService(const Role: TServiceRole): Boolean;
     procedure LeaveService(const Role: TServiceRole);
+    function TryEnterMaintenance: Boolean;
+    procedure LeaveMaintenance;
+    function IsMaintenance: Boolean;
     function IsBusy: Boolean;
   end;
 
@@ -209,6 +213,7 @@ begin
   inherited Create;
   FLock := TCriticalSection.Create;
   FBusy := False;
+  FMaintenance := False;
 end;
 
 destructor TServiceOperationGate.Destroy;
@@ -224,6 +229,7 @@ begin
     if FBusy then
       Exit(False);
     FBusy := True;
+    FMaintenance := False;
     FOwnerRole := Role;
     Result := True;
   finally
@@ -235,8 +241,46 @@ procedure TServiceOperationGate.LeaveService(const Role: TServiceRole);
 begin
   FLock.Enter;
   try
-    if FBusy and (FOwnerRole = Role) then
+    if FBusy and (not FMaintenance) and (FOwnerRole = Role) then
       FBusy := False;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TServiceOperationGate.TryEnterMaintenance: Boolean;
+begin
+  FLock.Enter;
+  try
+    if FBusy then
+      Exit(False);
+    FBusy := True;
+    FMaintenance := True;
+    Result := True;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TServiceOperationGate.LeaveMaintenance;
+begin
+  FLock.Enter;
+  try
+    if FBusy and FMaintenance then
+    begin
+      FBusy := False;
+      FMaintenance := False;
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TServiceOperationGate.IsMaintenance: Boolean;
+begin
+  FLock.Enter;
+  try
+    Result := FBusy and FMaintenance;
   finally
     FLock.Leave;
   end;

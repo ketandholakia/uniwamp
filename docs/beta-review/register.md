@@ -116,3 +116,44 @@ shared `Test.UniWamp.BR04Support.pas`, and `Test.UniWamp.MariaDbAuth.pas` (3 pre
 `TMariaDbAuthTests`). BR04-T01..T56: 39 PASS, 11 PARTIAL, 6 DEFERRED; open native
 qualification items are NQ-19..NQ-24 (NQ-01..NQ-18 preserved). Schema version unchanged (3);
 distribution manifest unchanged.
+
+## BR05 verification (2026-12-21)
+
+BR05/11 and BR05/16 are implemented and source accepted under BR05 (see
+`docs/beta-review/BR05.md`, `BR05-php-switch-transaction.md`, `BR05-package-restoration.md`,
+`BR05-recovery-protocol.md`, `BR05-test-matrix.md`, `BR05-exit-review.md`). Deterministic
+DUnitX coverage is implemented in `src/tests/Test.UniWamp.PhpVersionChange.pas` (62 new tests:
+48 numbered + 14 extra). On the final working tree: build 0 errors, 216/216 tests passed, five
+repeated runs 216/216, harness builds and smoke passed, `git diff --check` clean, manifest
+unchanged. Native qualification is deferred to NQ-25..NQ-29. Changes remain uncommitted for
+review.
+
+| Finding | Status | Resolution |
+| --- | --- | --- |
+| BR05/11 | Implemented — BR05 source accepted; 62 BR05 tests pass locally (216/216 combined); native deferred (NQ-25, NQ-27, NQ-28) | PHP switch now runs as a journaled transaction: candidate validation, config backup, staged generation/validation, owned Apache stop, staged promotion, config save, selection reload verification, Apache restart/readiness, then journal delete; any failure or cancellation after mutation rolls back configuration, generated files, selection and Apache running state; primary/secondary/cleanup errors and recovery-required state are reported. |
+| BR05/16 | Implemented — BR05 source accepted; 62 BR05 tests pass locally (216/216 combined); native deferred (NQ-26, NQ-27) | Snapshots are created with a SHA-256 manifest and verified before restore; restore stages a verified copy, preserves the existing destination and reports errors without delete-before-copy; promotion is journaled with backup restoration on failure; `TPackageManager` delegates promotion and rollback restore to the recovery core. |
+
+Coverage: 62 BR05 DUnitX tests (48 numbered + 14 extra scenario tests) in
+`Test.UniWamp.PhpVersionChange.pas`; combined suite 216/216 passed, 5 repeated runs.
+BR05-T01..T60: 43 PASS, 16 PARTIAL, 1 DEFERRED; open native qualification items are
+NQ-25..NQ-29 (NQ-01..NQ-24 preserved). Note: internal test method labels `BR05_Txx` are not
+the scenario IDs; mapping is in `BR05-test-matrix.md`. Schema version unchanged; distribution
+manifest unchanged.
+
+## BR05-R1 — Recovery integrity review, atomic file safety and local checkpoint
+
+Verdict: **BR05-R1 SOURCE ACCEPTED — NATIVE QUALIFICATION DEFERRED** (details in
+`BR05-R1-exit-review.md`; atomic file policy in `BR05-atomic-file-review.md`).
+
+| Finding | Status | Resolution |
+| --- | --- | --- |
+| BR05-R1/01 | FIXED | `Core.UniWamp.AtomicFile`: removed the unconditional `MoveFileEx` fallback after `ReplaceFile` failure (it lost destination DACL/owner/attributes/streams and could mask the original error). Existing destinations now use `ReplaceFile` only; original Win32 error preserved in `EAtomicFileError`; temp cleanup failures reported without losing the original error; missing destinations still created through `MoveFileEx`. Platform collaborators are injectable with native defaults. |
+| BR05-R1/02 | FIXED | `Core.UniWamp.PhpSwitchTransaction`: rollback after a first-time promotion (no previous generated directory) now removes the promoted directory so the prior absence is restored; backup cleanup when recovery metadata cannot be established; metadata phase failure reports `PrimaryError`; `LastDurablePhase` updates only after a durable write. |
+| BR05-R1/03 | FIXED | `Core.UniWamp.Recovery`: journaled promotion rollback returns displaced new package content to its staging path and reports a complete rollback; `DeleteRecoveryMetadata` verifies the journal file is actually removed. |
+| BR05-R1/04 | FIXED | `Core.UniWamp.PackageManager`: update staging and rollback snapshot names are sanitized and containment-checked (`..`, `.`, leading/trailing dot, invalid characters rejected) so package names cannot escape the updates directory. |
+| BR05-R1/05 | VERIFIED | 15 atomic-file scenario tests (T01–T15) plus native-default platform test and 4 regression tests added; suite 236/236 passed (5 repeated runs); build 0 errors, 0 compiler warnings (17 hints); harnesses, runner self-tests, smoke, `git diff --check` and manifest check pass. |
+| BR05-R1/06 | OPEN (native) | NQ-25..NQ-29 preserved and open; NQ-29 wording updated (no fallback); NQ-30 added for native `ReplaceFile` security descriptor/owner/attributes/streams preservation. |
+
+Coverage: 236 DUnitX tests (154 existing + 62 BR05 + 20 BR05-R1); 5 repeated runs 236/236.
+BR05-T01..T60 status counts unchanged (43 PASS, 16 PARTIAL, 1 DEFERRED); BR05-R1 mappings are
+in `BR05-test-matrix.md`. Schema version unchanged; distribution manifest unchanged.

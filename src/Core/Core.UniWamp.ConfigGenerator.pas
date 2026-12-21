@@ -20,11 +20,14 @@ type
   private
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
+    FOutputDir: string;
+    function OutputPath(const DefaultFile: string): string;
     function RenderApacheModuleLines(const ApacheModuleDir: string): string;
     function RenderPhpExtensionLines(const SelectedPhpDir: string): string;
     function RenderVHostBlocks: string;
   public
     constructor Create(const Paths: TAppPaths; Config: TUniWampConfig);
+    procedure SetOutputDirectory(const DirectoryName: string);
     procedure GenerateApacheConfig(const ApacheModuleDir, PhpModule: string);
     procedure GenerateMariaDbConfig;
     procedure GeneratePhpConfig(const SelectedPhpDir: string);
@@ -39,6 +42,23 @@ begin
   inherited Create;
   FPaths := Paths;
   FConfig := Config;
+  FOutputDir := '';
+end;
+
+procedure TConfigurationGenerator.SetOutputDirectory(const DirectoryName: string);
+begin
+  FOutputDir := Trim(DirectoryName);
+end;
+
+function TConfigurationGenerator.OutputPath(const DefaultFile: string): string;
+begin
+  if FOutputDir = '' then
+    Result := DefaultFile
+  else
+  begin
+    EnsureDirectory(FOutputDir);
+    Result := TPath.Combine(FOutputDir, TPath.GetFileName(DefaultFile));
+  end;
 end;
 
 function TConfigurationGenerator.RenderApacheModuleLines(const ApacheModuleDir: string): string;
@@ -200,7 +220,7 @@ begin
       Values.Add('SSL_INCLUDE', 'IncludeOptional "' + FPaths.ApacheSslConfFile + '"')
     else
       Values.Add('SSL_INCLUDE', '');
-    TTemplateRenderer.RenderToFile(FPaths.ApacheTemplateFile, FPaths.ApacheHttpdConfFile, Values);
+    TTemplateRenderer.RenderToFile(FPaths.ApacheTemplateFile, OutputPath(FPaths.ApacheHttpdConfFile), Values);
 
     if FConfig.EnableSsl then
     begin
@@ -211,7 +231,7 @@ begin
       Values.Add('SSL_CERT_FILE', TPath.Combine(FPaths.SslDir, 'server.crt'));
       Values.Add('SSL_KEY_FILE', TPath.Combine(FPaths.SslDir, 'server.key'));
       Values.Add('LOGS_DIR', FPaths.LogsDir);
-      TTemplateRenderer.RenderToFile(FPaths.ApacheSslTemplateFile, FPaths.ApacheSslConfFile, Values);
+      TTemplateRenderer.RenderToFile(FPaths.ApacheSslTemplateFile, OutputPath(FPaths.ApacheSslConfFile), Values);
     end;
   finally
     Values.Free;
@@ -242,7 +262,7 @@ begin
     Values.Add('LOGS_DIR', LogsDir);
     TemplateText := TFile.ReadAllText(FPaths.MariaDbTemplateFile, TEncoding.UTF8);
     RenderedText := TTemplateRenderer.RenderTemplate(TemplateText, Values);
-    AtomicWriteTextFile(FPaths.MariaDbIniFile, RenderedText, TEncoding.ASCII);
+    AtomicWriteTextFile(OutputPath(FPaths.MariaDbIniFile), RenderedText, TEncoding.ASCII);
   finally
     Values.Free;
   end;
@@ -273,7 +293,7 @@ begin
     Values.Add('PHP_EXTENSION_LINES', RenderPhpExtensionLines(SelectedPhpDir));
     Values.Add('TMP_DIR', FPaths.TmpDir);
     Values.Add('LOGS_DIR', FPaths.LogsDir);
-    TTemplateRenderer.RenderToFile(FPaths.PhpTemplateFile, FPaths.ActivePhpIniFile, Values);
+    TTemplateRenderer.RenderToFile(FPaths.PhpTemplateFile, OutputPath(FPaths.ActivePhpIniFile), Values);
   finally
     Values.Free;
   end;
@@ -286,7 +306,7 @@ begin
   Values := TDictionary<string, string>.Create;
   try
     Values.Add('VHOSTS', RenderVHostBlocks);
-    TTemplateRenderer.RenderToFile(FPaths.ApacheVHostsTemplateFile, FPaths.ApacheVHostsConfFile, Values);
+    TTemplateRenderer.RenderToFile(FPaths.ApacheVHostsTemplateFile, OutputPath(FPaths.ApacheVHostsConfFile), Values);
   finally
     Values.Free;
   end;
@@ -341,7 +361,7 @@ begin
     Lines.Add('echo  MariaDB bin: %UNIWAMP_MARIADB_BIN%');
     Lines.Add('echo.');
     Lines.Add('cd /d "' + ResolvedWorkingDir + '"');
-    Lines.SaveToFile(FPaths.EnvBatFile, TEncoding.ASCII);
+    Lines.SaveToFile(OutputPath(FPaths.EnvBatFile), TEncoding.ASCII);
   finally
     Lines.Free;
   end;

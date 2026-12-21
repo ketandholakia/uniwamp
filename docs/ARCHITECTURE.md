@@ -21,6 +21,7 @@ UniWamp is a portable Windows development stack manager. The Delphi VCL applicat
 | Port checks | `Core.UniWamp.PortUtils` for availability and owner-aware conflict inspection |
 | Configuration generation | `Core.UniWamp.TemplateRenderer` and files in `templates/` |
 | Staged updater | Manifest validation, SHA-256 verification, workspace staging, promotion, rollback backup, and cleanup in `Core.UniWamp.Runtime` |
+| Recovery and transactions | `Core.UniWamp.Recovery` journal, verified snapshots and interrupted-operation recovery; `Core.UniWamp.PhpSwitchTransaction` transactional PHP switching; `Core.UniWamp.AtomicFile` atomic replacement (`ReplaceFile` for existing targets only, no `MoveFileEx` fallback, injectable platform collaborators with native defaults) |
 | Web dashboard | PHP pages/assets in `home/dashboard/`, served by Apache |
 | Dashboard JSON | Read-only status snapshot in `home/dashboard/status.php` |
 | Adminer | `home/adminer/index.php` |

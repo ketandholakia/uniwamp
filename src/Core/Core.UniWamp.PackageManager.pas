@@ -14,6 +14,7 @@ uses
   System.Net.URLClient,
   System.StrUtils,
   Core.UniWamp.Paths,
+  Core.UniWamp.Recovery,
   Core.UniWamp.Security;
 
 type
@@ -38,7 +39,8 @@ type
     function ImportRuntimeZipArchiveInto(const ZipFileName, TargetDir: string; out ErrorMessage: string): Boolean;
     function PrepareUpdateStagingArea(const PackageName: string; out StagingDir: string; out ErrorMessage: string): Boolean;
     function CreateUpdateRollbackSnapshot(const StagingDir, SnapshotName: string; out SnapshotDir: string; out ErrorMessage: string): Boolean;
-    function RollbackUpdateStagingArea(const SnapshotDir, RestoreDir: string; out ErrorMessage: string): Boolean;
+    function RollbackUpdateStagingArea(const SnapshotDir, RestoreDir: string; out ErrorMessage: string;
+      const IsServiceRunning: TFunc<Boolean> = nil): Boolean;
     function DownloadFile(const Url, TargetFile: string; out ErrorMessage: string): Boolean;
   end;
 
@@ -248,70 +250,9 @@ end;
 
 function TPackageManager.PromoteStagedUpdate(const StagingDir, TargetDir: string; out BackupDir, ErrorMessage: string;
   ForceFailureAfterBackup: Boolean): Boolean;
-var
-  TargetExisted: Boolean;
-  Restored: Boolean;
 begin
-  Result := False;
-  ErrorMessage := '';
-  BackupDir := '';
-  TargetExisted := False;
-  Restored := False;
-  if not TDirectory.Exists(StagingDir) then
-  begin
-    ErrorMessage := 'Staging directory not found: ' + StagingDir;
-    Exit;
-  end;
-  if Trim(TargetDir) = '' then
-  begin
-    ErrorMessage := 'Target directory is required.';
-    Exit;
-  end;
-  try
-    TargetExisted := TDirectory.Exists(TargetDir);
-    if TDirectory.Exists(TargetDir) then
-    begin
-      BackupDir := TPath.Combine(FPaths.UpdatesDir, 'backup\' + FormatDateTime('yyyymmddhhnnsszzz', Now));
-      TDirectory.CreateDirectory(TPath.GetDirectoryName(BackupDir));
-      TDirectory.Move(TargetDir, BackupDir);
-    end;
-    if ForceFailureAfterBackup then
-      raise Exception.Create('Injected promotion failure for rollback testing');
-    TDirectory.Move(StagingDir, TargetDir);
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      if (BackupDir <> '') and TDirectory.Exists(BackupDir) then
-      begin
-        try
-          if TDirectory.Exists(TargetDir) then
-            TDirectory.Delete(TargetDir, True);
-          TDirectory.Copy(BackupDir, TargetDir);
-          Restored := True;
-        except
-          Restored := False;
-        end;
-      end;
-      if not Restored and TDirectory.Exists(TargetDir) then
-      begin
-        try
-          TDirectory.Delete(TargetDir, True);
-        except
-          // Leave the filesystem in its best-effort cleaned state.
-        end;
-      end;
-      if (not TargetExisted) and TDirectory.Exists(TargetDir) then
-      begin
-        try
-          TDirectory.Delete(TargetDir, True);
-        except
-          // Leave the filesystem in its best-effort cleaned state.
-        end;
-      end;
-      ErrorMessage := 'Staged update promotion failed: ' + E.Message;
-    end;
-  end;
+  Result := PromoteStagedDirectoryJournaled(FPaths, StagingDir, TargetDir,
+    TPath.Combine(FPaths.UpdatesDir, 'backup'), ForceFailureAfterBackup, BackupDir, ErrorMessage);
 end;
 
 function TPackageManager.StageUpdateManifest(const ManifestFileName: string; out StagingDir, MetadataFileName, ErrorMessage: string): Boolean;
@@ -385,35 +326,71 @@ begin
   end;
 end;
 
-function TPackageManager.PrepareUpdateStagingArea(const PackageName: string; out StagingDir: string; out ErrorMessage: string): Boolean;
+function BuildSafeAreaPath(const BaseDir, Name, What: string; out AreaPath: string;
+  out ErrorMessage: string): Boolean;
 var
+  I: Integer;
   CleanName: string;
+  FullBase: string;
+  FullArea: string;
 begin
   Result := False;
   ErrorMessage := '';
-  StagingDir := '';
-  CleanName := Trim(PackageName);
+  AreaPath := '';
+  CleanName := Trim(Name);
   if CleanName = '' then
   begin
-    ErrorMessage := 'Update package name is required.';
+    ErrorMessage := What + ' is required.';
     Exit;
   end;
   CleanName := StringReplace(CleanName, '\', '_', [rfReplaceAll]);
   CleanName := StringReplace(CleanName, '/', '_', [rfReplaceAll]);
   CleanName := StringReplace(CleanName, ':', '_', [rfReplaceAll]);
-  StagingDir := TPath.Combine(FPaths.UpdatesDir, CleanName);
+  for I := 1 to Length(CleanName) do
+    if CharInSet(CleanName[I], ['<', '>', '"', '|', '?', '*', #0..#31]) then
+    begin
+      ErrorMessage := What + ' contains characters that are not valid for a directory name.';
+      Exit;
+    end;
+  if (CleanName = '.') or (CleanName = '..') or CleanName.StartsWith('.') or
+     CleanName.EndsWith('.') then
+  begin
+    ErrorMessage := What + ' is not a safe directory name.';
+    Exit;
+  end;
+  AreaPath := TPath.Combine(BaseDir, CleanName);
+  FullBase := IncludeTrailingPathDelimiter(TPath.GetFullPath(BaseDir));
+  FullArea := TPath.GetFullPath(AreaPath);
+  if not SameText(Copy(FullArea, 1, Length(FullBase)), FullBase) or
+     SameText(ExcludeTrailingPathDelimiter(FullArea), ExcludeTrailingPathDelimiter(FullBase)) then
+  begin
+    AreaPath := '';
+    ErrorMessage := What + ' resolves outside the managed updates directory.';
+    Exit;
+  end;
+  Result := True;
+end;
+
+function TPackageManager.PrepareUpdateStagingArea(const PackageName: string; out StagingDir: string; out ErrorMessage: string): Boolean;
+begin
+  Result := False;
+  ErrorMessage := '';
+  StagingDir := '';
+  if not BuildSafeAreaPath(FPaths.UpdatesDir, PackageName, 'Update package name', StagingDir, ErrorMessage) then
+    Exit;
   try
     EnsureDirectory(StagingDir);
     Result := True;
   except
     on E: Exception do
+    begin
+      StagingDir := '';
       ErrorMessage := 'Update staging area could not be prepared: ' + E.Message;
+    end;
   end;
 end;
 
 function TPackageManager.CreateUpdateRollbackSnapshot(const StagingDir, SnapshotName: string; out SnapshotDir: string; out ErrorMessage: string): Boolean;
-var
-  CleanName: string;
 begin
   Result := False;
   ErrorMessage := '';
@@ -423,21 +400,21 @@ begin
     ErrorMessage := 'Staging directory not found: ' + StagingDir;
     Exit;
   end;
-  CleanName := Trim(SnapshotName);
-  if CleanName = '' then
+  if not BuildSafeAreaPath(TPath.Combine(FPaths.UpdatesDir, 'rollback'), SnapshotName,
+    'Snapshot name', SnapshotDir, ErrorMessage) then
   begin
-    ErrorMessage := 'Snapshot name is required.';
+    SnapshotDir := '';
     Exit;
   end;
-  CleanName := StringReplace(CleanName, '\', '_', [rfReplaceAll]);
-  CleanName := StringReplace(CleanName, '/', '_', [rfReplaceAll]);
-  CleanName := StringReplace(CleanName, ':', '_', [rfReplaceAll]);
-  SnapshotDir := TPath.Combine(FPaths.UpdatesDir, 'rollback\' + CleanName);
   try
     if TDirectory.Exists(SnapshotDir) then
-      TDirectory.Delete(SnapshotDir, True);
+      raise Exception.Create('Rollback snapshot already exists: ' + SnapshotDir);
     TDirectory.CreateDirectory(TPath.GetDirectoryName(SnapshotDir));
-    TDirectory.Copy(StagingDir, SnapshotDir);
+    if not CreateVerifiedSnapshot(StagingDir, SnapshotDir, ErrorMessage) then
+    begin
+      Result := False;
+      Exit;
+    end;
     Result := True;
   except
     on E: Exception do
@@ -445,25 +422,45 @@ begin
   end;
 end;
 
-function TPackageManager.RollbackUpdateStagingArea(const SnapshotDir, RestoreDir: string; out ErrorMessage: string): Boolean;
+function TPackageManager.RollbackUpdateStagingArea(const SnapshotDir, RestoreDir: string; out ErrorMessage: string;
+  const IsServiceRunning: TFunc<Boolean> = nil): Boolean;
+var
+  Report: TRecoveryReport;
 begin
   Result := False;
   ErrorMessage := '';
+  if Assigned(IsServiceRunning) then
+  begin
+    try
+      if IsServiceRunning() then
+      begin
+        ErrorMessage := 'Rollback restore refused while Apache or MariaDB is running.';
+        Exit;
+      end;
+    except
+      on E: Exception do
+      begin
+        ErrorMessage := 'Rollback restore could not confirm services are stopped: ' + E.Message;
+        Exit;
+      end;
+    end;
+  end;
   if not TDirectory.Exists(SnapshotDir) then
   begin
     ErrorMessage := 'Rollback snapshot not found: ' + SnapshotDir;
     Exit;
   end;
   try
-    if TDirectory.Exists(RestoreDir) then
-      TDirectory.Delete(RestoreDir, True);
-    TDirectory.CreateDirectory(TPath.GetDirectoryName(RestoreDir));
-    TDirectory.Copy(SnapshotDir, RestoreDir);
-    Result := True;
+    Result := RestoreSnapshotTransaction(FPaths, SnapshotDir, RestoreDir, Report, ErrorMessage);
   except
     on E: Exception do
+    begin
       ErrorMessage := 'Rollback restore failed: ' + E.Message;
+      Result := False;
+    end;
   end;
+  if (not Result) and (ErrorMessage = '') then
+    ErrorMessage := FormatRecoveryReport(Report, '', 'Review the rollback snapshot and destination directory.');
 end;
 
 function TPackageManager.DownloadFile(const Url, TargetFile: string; out ErrorMessage: string): Boolean;

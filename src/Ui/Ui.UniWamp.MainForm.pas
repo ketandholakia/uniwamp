@@ -37,6 +37,8 @@ uses
   Core.UniWamp.Types,
   Core.UniWamp.Paths,
   Core.UniWamp.PhpVersionChange,
+  Core.UniWamp.Recovery,
+  Core.UniWamp.PhpSwitchTransaction,
   Core.UniWamp.Security,
   Core.UniWamp.PackageManager,
   Core.UniWamp.PortUtils,
@@ -270,6 +272,8 @@ type
     FUpdateManifestDialog: TOpenDialog;
     FProjectBackupManifestDialog: TOpenDialog;
     FDatabaseBackupInfoDialog: TOpenDialog;
+    FRecoveryBlocked: Boolean;
+    FRecoverySummary: string;
     FHeaderCards: array[0..2] of THeaderStatusCard;
     FProgressSpinner: TProgressBar;
     FIsBusy: Boolean;
@@ -279,6 +283,8 @@ type
     FBackgroundOpsDone: TEvent;
     FActiveBackgroundOperations: Integer;
     FPendingUiUpdates: Integer;
+    function EnsureRecoveryClear: Boolean;
+    procedure RunStartupRecovery;
     function BeginBackgroundOperation: Boolean;
     procedure EndBackgroundOperation;
     procedure StartBackgroundThread(const Work: TProc);
@@ -1351,6 +1357,7 @@ begin
   FDatabaseBackupInfoDialog.Title := 'Select database backup info';
   FDatabaseBackupInfoDialog.Options := [ofFileMustExist, ofPathMustExist, ofEnableSizing, ofHideReadOnly];
   FConfig.LoadOrCreate(FPaths);
+  RunStartupRecovery;
   ConfigLoaded := FConfig.Writable;
   ConfigMigrationApplied := FConfig.LoadState in [clsMissingCreated, clsLegacyMigrated];
   ApplyConfiguredTheme(FConfig.ThemeStyleName);
@@ -1376,7 +1383,7 @@ begin
     ShowMessage('UniWamp could not safely load the configuration.' + sLineBreak + sLineBreak +
       FConfig.LoadError);
   end;
-  if ConfigMigrationApplied then
+  if ConfigMigrationApplied and not FRecoveryBlocked then
   begin
     FConfig.Save(FPaths);
     FRuntime.GenerateAllConfigs;
@@ -4643,11 +4650,59 @@ begin
   Key := 0;
 end;
 
+procedure TMainForm.RunStartupRecovery;
+var
+  RecoveryResult: TRecoveryResult;
+  Details: string;
+begin
+  FRecoveryBlocked := False;
+  FRecoverySummary := '';
+  try
+    RecoveryResult := FRuntime.RecoverInterruptedOperations;
+  except
+    on E: Exception do
+    begin
+      FRecoveryBlocked := True;
+      FRecoverySummary := 'Startup recovery failed: ' + E.Message;
+      AppendStatus(FRecoverySummary);
+      Exit;
+    end;
+  end;
+  if not RecoveryResult.Performed then
+    Exit;
+  if RecoveryResult.Success then
+  begin
+    AppendStatus(RecoveryResult.Summary);
+    if RecoveryResult.Report.CleanupError <> '' then
+      AppendStatus('Recovery cleanup pending: ' + RecoveryResult.Report.CleanupError);
+    Exit;
+  end;
+  FRecoveryBlocked := True;
+  FRecoverySummary := RecoveryResult.Summary;
+  Details := FormatRecoveryReport(RecoveryResult.Report, '',
+    'Resolve the reported recovery problem, then restart UniWamp.');
+  if Details <> '' then
+    FRecoverySummary := FRecoverySummary + sLineBreak + sLineBreak + Details;
+  AppendStatus('Recovery required: ' + RecoveryResult.Summary);
+end;
+
+function TMainForm.EnsureRecoveryClear: Boolean;
+begin
+  if not FRecoveryBlocked then
+    Exit(True);
+  AppendStatus('Operation blocked: interrupted operation recovery requires manual review.');
+  ShowMessage('UniWamp is in a recovery-required state. Further operations are blocked.' +
+    sLineBreak + sLineBreak + FRecoverySummary);
+  Result := False;
+end;
+
 procedure TMainForm.SaveConfigClick(Sender: TObject);
 var
   OldPhpVersion: string;
-  ErrorMessage: string;
+  Report: TPhpSwitchReport;
 begin
+  if not EnsureRecoveryClear then
+    Exit;
   if not FConfig.Writable then
   begin
     AppendStatus('Configuration is read-only; save refused: ' + FConfig.LoadError);
@@ -4657,35 +4712,46 @@ begin
   OldPhpVersion := FConfig.SelectedPhpVersion;
   if not SaveUiIntoState then
     Exit;
-  if not CommitPhpVersionChange(FConfig, FPaths, OldPhpVersion, FConfig.SelectedPhpVersion,
-    procedure
-    begin
-      FConfig.Save(FPaths);
-    end,
-    procedure
-    begin
-      FRuntime.GenerateAllConfigs;
-    end,
-    function: TRuntimeActionResult
-    begin
-      Result := FRuntime.RestartApache;
-    end,
-    function: Boolean
-    begin
-      Result := FRuntime.ApacheIsRunning;
-    end,
-    ErrorMessage) then
+  if not SameText(OldPhpVersion, FConfig.SelectedPhpVersion) then
   begin
-    AppendStatus('Configuration save failed: ' + ErrorMessage);
+    Report := FRuntime.SwitchPhpVersion(FConfig.SelectedPhpVersion);
+    if not Report.Success then
+    begin
+      if Report.Cancelled then
+        AppendStatus('PHP switch cancelled.')
+      else
+        AppendStatus('PHP switch failed at phase "' + Report.LastDurablePhase + '": ' + Report.PrimaryError);
+      if Report.SecondaryError <> '' then
+        AppendStatus('Rollback error: ' + Report.SecondaryError);
+      if Report.CleanupError <> '' then
+        AppendStatus('Cleanup pending: ' + Report.CleanupError);
+      if Report.RollbackComplete then
+        AppendStatus('Previous PHP version and configuration restored.');
+      if Report.RecoveryRequired then
+      begin
+        FRecoveryBlocked := True;
+        FRecoverySummary := Report.PrimaryError;
+        AppendStatus('Recovery required before further operations.');
+      end;
+      RefreshStatus;
+      Exit;
+    end;
+    AppendStatus('PHP version switched to ' + FConfig.SelectedPhpVersion + '.');
+    if Report.CleanupPending then
+      AppendStatus('Cleanup pending after successful PHP switch.');
     RefreshStatus;
     Exit;
   end;
+  FConfig.Save(FPaths);
+  FRuntime.GenerateAllConfigs;
   AppendStatus('Configuration saved and generated.');
   RefreshStatus;
 end;
 
 procedure TMainForm.ApacheStartClick(Sender: TObject);
 begin
+  if not EnsureRecoveryClear then
+    Exit;
   if not SaveUiIntoState then
     Exit;
   FStatusRefreshSuspended := True;
@@ -4807,6 +4873,8 @@ procedure TMainForm.MariaDbStartClick(Sender: TObject);
 var
   ResultInfo: TRuntimeActionResult;
 begin
+  if not EnsureRecoveryClear then
+    Exit;
   if not SaveUiIntoState then
     Exit;
   FStatusRefreshSuspended := True;
@@ -4923,6 +4991,8 @@ procedure TMainForm.StartButtonClick(Sender: TObject);
 var
   MariaResult: TRuntimeActionResult;
 begin
+  if not EnsureRecoveryClear then
+    Exit;
   if not SaveUiIntoState then
     Exit;
   RefreshStatus;
@@ -5291,6 +5361,8 @@ var
   ResultInfo: TRuntimeActionResult;
   PackageManager: TPackageManager;
 begin
+  if not EnsureRecoveryClear then
+    Exit;
   if not FUpdateManifestDialog.Execute then
     Exit;
   PackageManager := TPackageManager.Create(FPaths);

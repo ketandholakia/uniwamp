@@ -261,3 +261,46 @@ exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behav
   before MariaDB, application close during an active operation waits/refuses cleanly without
   orphaned callbacks after form destruction, and status refresh does not race transitions.
   - Reason for deferral: VCL UI/message-loop behavior is not exercised in console DUnitX tests.
+- **NQ-25 — BR05 live transactional PHP switch.** On a native host with disposable PHP runtime
+  folders and real Apache, switch between two valid PHP versions, verify generated config
+  contents, saved selection, Apache stop/start and readiness, and rollback after injected
+  real filesystem/start failures; confirm foreign Apache/processes and external project paths
+  are untouched and operation-gate release after worker exceptions.
+  - Reason for deferral: DUnitX uses temporary directories and injected service callbacks; no
+    real PHP runtime switch or live Apache lifecycle was executed.
+- **NQ-26 — BR05 filesystem fault injection and containment.** On native NTFS verify reparse
+  point/junction containment rejection, mid-copy failure, simulated disk-full, locked restore
+  destination, promotion/rollback rename faults, post-promotion validation failure and
+  first-rename failure with preserved backups, complete inventories and content hashes.
+  - Reason for deferral: tests cover deterministic containment, verification, rename-after-backup
+    rollback and locked cleanup; disk-full, injected copy/rename faults and reparse points need
+    native filesystem control.
+- **NQ-27 — BR05 crash/interruption recovery across every durable phase.** Kill a disposable
+  process at before-staging, during-staging, after-staging-validation, after-destination-rename,
+  after-promotion, before-final-verification, after-commit and during-rollback points; on
+  restart confirm recovery reconstruction from persisted metadata, journal retention on failure,
+  no duplicate mutation, and idempotent second recovery.
+  - Reason for deferral: deterministic journal-state tests cover each recovery branch, but
+    process-kill crash simulation belongs to a native host.
+- **NQ-28 — BR05 startup recovery UI and external-path preservation.** In a desktop session
+  confirm startup recovery runs before automatic save/generation, reports cleanup/blocked state,
+  blocks mutation actions until resolved, and preserves external project paths; also verify
+  worker callback exception safety in the interactive UI.
+  - Reason for deferral: VCL startup/message-loop behavior is not exercised in console DUnitX;
+    constructor ordering and worker guards were source-reviewed only.
+- **NQ-29 — BR05 atomic replacement and backup success path.** On a normal Windows host confirm
+  `AtomicWriteTextFile` uses `ReplaceFile(REPLACEFILE_WRITE_THROUGH)` successfully for existing
+  destinations, preserves the requested backup file, raises the original Win32 error on denial
+  or sharing violation with the destination intact, uses `MoveFileEx` only for missing
+  destinations, and creates no backup copy outside `ReplaceFile`; verify recovery journal and
+  configuration restore under this path. The BR05-R1 fallback no longer exists.
+  - Reason for deferral: the development sandbox denies `ReplaceFile` (error 5). BR05-R1
+    verifies the production policy deterministically through injectable platform collaborators
+    (`TBR05R1AtomicFileTests`); the native `ReplaceFile` call itself was not exercised locally.
+- **NQ-30 — BR05-R1 native `ReplaceFile` security and attribute preservation.** On a normal
+  Windows host confirm that replacing an existing protected configuration or credential file
+  through `ReplaceFile` preserves the destination's DACL, owner, attributes, alternate data
+  streams and file identity, and that a denied replacement leaves them unchanged; also confirm
+  the protected MariaDB credential write creates no unencrypted backup copy.
+  - Reason for deferral: deterministic collaborators emulate replacement semantics, but real
+    Windows security descriptors cannot be qualified in this environment.
