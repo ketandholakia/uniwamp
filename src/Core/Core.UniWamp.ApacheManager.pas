@@ -8,7 +8,8 @@ uses
   Core.UniWamp.Config,
   Core.UniWamp.Paths,
   Core.UniWamp.Types,
-  Core.UniWamp.ServiceSupervisor;
+  Core.UniWamp.ServiceSupervisor,
+  Core.UniWamp.ServiceLifecycle;
 
 type
   TApacheStringFunc = reference to function: string;
@@ -31,7 +32,10 @@ type
     FSelectedPhpExe: TApacheStringFunc;
     FApacheModuleForSelectedPhp: TApacheStringFunc;
     FGenerateAllConfigs: TApacheAction;
+    FLastShutdownOutcome: TShutdownOutcome;
     function ApacheExe: string;
+    function ApacheIdentityMarkerFile: string;
+    function ReadOwnedApacheIdentity(out Identity: TProcessIdentity): Boolean;
     function ApacheRuntimePid: Cardinal;
     function ApacheModuleForSelectedPhp: string;
     function SelectedPhpDir: string;
@@ -46,7 +50,8 @@ type
     procedure RestorePath(const OldPath: string);
     function ValidateApachePorts(out ErrorMessage: string): Boolean;
     function ValidateApacheConfiguration(out ErrorMessage: string): Boolean;
-    function WaitForApacheStartup(const ProcessId: Cardinal; out ErrorMessage: string): Boolean;
+    function WaitForApacheStartup(const ProcessId: Cardinal; out ErrorMessage: string;
+      out ProcessRetained: Boolean): Boolean;
   public
     constructor Create(const Paths: TAppPaths; Config: TUniWampConfig;
       const SelectedPhpDir: TApacheStringFunc; const SelectedPhpExe: TApacheStringFunc;
@@ -56,6 +61,7 @@ type
     function Start: TRuntimeActionResult;
     function Stop: TRuntimeActionResult;
     function Restart: TRuntimeActionResult;
+    property LastShutdownOutcome: TShutdownOutcome read FLastShutdownOutcome;
   end;
 
 implementation
@@ -115,24 +121,50 @@ begin
   Result := TPath.Combine(FPaths.ApacheBinDir, 'httpd.exe');
 end;
 
-function TApacheManager.ApacheRuntimePid: Cardinal;
+function TApacheManager.ApacheIdentityMarkerFile: string;
 begin
-  Result := TServiceProcessSupervisor.ResolveOwnedProcess(
-    FConfig.ApachePid,
-    ApacheExe,
-    TPath.Combine(FPaths.LogsDir, 'httpd.pid')).ProcessId;
+  Result := TPath.Combine(FPaths.LogsDir, 'apache.identity');
+end;
+
+function TApacheManager.ReadOwnedApacheIdentity(out Identity: TProcessIdentity): Boolean;
+begin
+  Result := ReadIdentityMarker(ApacheIdentityMarkerFile, Identity);
+  if Result and not (IsIdentityBoundToService(Identity, FPaths.AppRoot, srApache) and
+    SameText(ExpandFileName(Identity.ImagePath), ExpandFileName(ApacheExe))) then
+  begin
+    Identity.ProcessId := 0;
+    Identity.CreationTime := 0;
+    Identity.ImagePath := '';
+    Identity.RootDir := '';
+    Result := False;
+  end;
+end;
+
+function TApacheManager.ApacheRuntimePid: Cardinal;
+var
+  Identity: TProcessIdentity;
+  Backend: IProcessBackend;
+begin
+  Result := 0;
+  if not ReadOwnedApacheIdentity(Identity) then
+    Exit;
+  Backend := CreateDefaultProcessBackend;
+  if VerifyProcessIdentity(Identity, Backend) = idVerified then
+    Result := Identity.ProcessId;
 end;
 
 function TApacheManager.IsRunning: Boolean;
 var
   State: TServiceProcessState;
 begin
-  State := TServiceProcessSupervisor.ResolveOwnedProcess(
-    FConfig.ApachePid,
-    ApacheExe,
-    TPath.Combine(FPaths.LogsDir, 'httpd.pid'));
+  State.Running := False;
+  State.ProcessId := 0;
+  State.Source := 'verified-identity';
+  State.ProcessId := ApacheRuntimePid;
+  State.Running := State.ProcessId <> 0;
   Result := State.Running;
-  ApplyApacheState(State);
+  if State.Running or (FConfig.ApachePid = 0) then
+    ApplyApacheState(State);
 end;
 
 function TApacheManager.ProcessId: Cardinal;
@@ -412,39 +444,96 @@ begin
     ErrorMessage := 'Apache configuration validation failed.';
 end;
 
-function TApacheManager.WaitForApacheStartup(const ProcessId: Cardinal; out ErrorMessage: string): Boolean;
+function TApacheManager.WaitForApacheStartup(const ProcessId: Cardinal; out ErrorMessage: string;
+  out ProcessRetained: Boolean): Boolean;
 const
   StartupTimeoutMs = 30000;
   PollIntervalMs = 250;
 var
-  StartTick: UInt64;
+  Backend: IProcessBackend;
+  Expected: TProcessIdentity;
+  Options: TReadinessOptions;
+  Outcome: TReadinessOutcome;
+  Request: TShutdownRequest;
+  Shutdown: TShutdownResult;
+  MarkerError: string;
 begin
   Result := False;
   ErrorMessage := '';
-  StartTick := GetTickCount64;
-  repeat
-    if not TProcessManager.IsRunning(ProcessId) then
-    begin
-      ErrorMessage := 'Apache exited before it finished starting.';
-      Exit;
-    end;
-    if not IsTcpPortAvailable(FConfig.HttpPort) and
-      ((not FConfig.EnableSsl) or (not IsTcpPortAvailable(FConfig.HttpsPort))) then
+  ProcessRetained := False;
+  Backend := CreateDefaultProcessBackend;
+  if not Backend.GetProcessIdentity(ProcessId, Expected, ErrorMessage) then
+  begin
+    ErrorMessage := 'Apache process identity could not be established: ' + ErrorMessage;
+    Exit;
+  end;
+  Expected := BuildServiceIdentity(Expected, FPaths.AppRoot, srApache);
+  if not SameText(ExpandFileName(Expected.ImagePath), ExpandFileName(ApacheExe)) then
+  begin
+    ErrorMessage := 'Apache process identity does not match the managed httpd executable.';
+    Exit;
+  end;
+  if FConfig.EnableSsl then
+  begin
+    SetLength(Options.Ports, 2);
+    Options.Ports[0] := FConfig.HttpPort;
+    Options.Ports[1] := FConfig.HttpsPort;
+    Options.HttpsPort := FConfig.HttpsPort;
+  end
+  else
+  begin
+    SetLength(Options.Ports, 1);
+    Options.Ports[0] := FConfig.HttpPort;
+    Options.HttpsPort := 0;
+  end;
+  Options.HttpPort := FConfig.HttpPort;
+  Options.DatabasePort := 0;
+  Outcome := WaitForReadinessEx(Expected, Options, StartupTimeoutMs, PollIntervalMs, Backend);
+  if Outcome.Ready then
+  begin
+    if WriteIdentityMarker(ApacheIdentityMarkerFile, Expected, MarkerError) then
     begin
       Result := True;
       Exit;
     end;
-    Sleep(PollIntervalMs);
-  until (GetTickCount64 - StartTick) >= StartupTimeoutMs;
-
-  if FConfig.EnableSsl then
-    ErrorMessage := Format(
-      'Apache did not start listening on ports %d and %d within %d seconds.',
-      [FConfig.HttpPort, FConfig.HttpsPort, StartupTimeoutMs div 1000])
+    ErrorMessage := 'Apache readiness succeeded but process identity marker could not be written: ' +
+      MarkerError;
+    Request := DefaultShutdownRequest(srApache, Expected);
+    Request.HelperExe := '';
+    Request.GracefulTimeoutMs := 500;
+    Request.ForceTimeoutMs := 2000;
+    Request.AllowForcedTermination := True;
+    Shutdown := ExecuteOwnedShutdown(Request, Backend);
+    if Shutdown.Success then
+    begin
+      DeleteIdentityMarker(ApacheIdentityMarkerFile);
+      ErrorMessage := ErrorMessage + '; started process was cleaned up (' +
+        ShutdownOutcomeToText(Shutdown.Outcome) + ').';
+      Exit;
+    end;
+    ErrorMessage := ErrorMessage + '; cleanup failed: ' + RedactLifecycleDetail(Shutdown.Detail);
+    ProcessRetained := True;
+    Exit;
+  end;
+  ErrorMessage := 'Apache readiness failed: ' + Outcome.Reason;
+  Request := DefaultShutdownRequest(srApache, Expected);
+  Request.HelperExe := '';
+  Request.GracefulTimeoutMs := 500;
+  Request.ForceTimeoutMs := 2000;
+  Request.AllowForcedTermination := True;
+  Shutdown := ExecuteOwnedShutdown(Request, Backend);
+  if Shutdown.Success then
+  begin
+    DeleteIdentityMarker(ApacheIdentityMarkerFile);
+    ErrorMessage := ErrorMessage + '; partially started process was cleaned up (' +
+      ShutdownOutcomeToText(Shutdown.Outcome) + ').';
+    Exit;
+  end;
+  ErrorMessage := ErrorMessage + '; cleanup failed: ' + RedactLifecycleDetail(Shutdown.Detail);
+  if WriteIdentityMarker(ApacheIdentityMarkerFile, Expected, MarkerError) then
+    ProcessRetained := True
   else
-    ErrorMessage := Format(
-      'Apache did not start listening on port %d within %d seconds.',
-      [FConfig.HttpPort, StartupTimeoutMs div 1000]);
+    ErrorMessage := ErrorMessage + '; identity marker could not be preserved: ' + MarkerError;
 end;
 
 function TApacheManager.Start: TRuntimeActionResult;
@@ -453,11 +542,13 @@ var
   ErrorMessage: string;
   VHostManager: TVHostManager;
   OldPath: string;
+  ProcessRetained: Boolean;
 begin
   if FConfig.ApacheRunning and not IsRunning then
   begin
     FConfig.LastApacheError := 'Stale Apache state detected; retrying start.';
     ClearApacheState;
+    DeleteIdentityMarker(ApacheIdentityMarkerFile);
   end;
 
   if IsRunning then
@@ -541,7 +632,7 @@ begin
   if StartResult.Success then
   begin
     FConfig.ApachePid := StartResult.ProcessId;
-    if WaitForApacheStartup(StartResult.ProcessId, ErrorMessage) then
+    if WaitForApacheStartup(StartResult.ProcessId, ErrorMessage, ProcessRetained) then
     begin
       FConfig.ApacheRunning := True;
       FConfig.LastApacheError := '';
@@ -551,7 +642,14 @@ begin
     end
     else
     begin
-      FailApacheStart(ErrorMessage);
+      if ProcessRetained then
+      begin
+        FConfig.ApachePid := StartResult.ProcessId;
+        FConfig.ApacheRunning := False;
+        FConfig.LastApacheError := ErrorMessage;
+      end
+      else
+        FailApacheStart(ErrorMessage);
       Result.Success := False;
       Result.Message := ErrorMessage;
     end;
@@ -566,66 +664,69 @@ end;
 
 function TApacheManager.Stop: TRuntimeActionResult;
 var
-  StartResult: TProcessStartResult;
-  State: TServiceProcessState;
-  SystemRoot: string;
+  Expected: TProcessIdentity;
+  Request: TShutdownRequest;
+  Shutdown: TShutdownResult;
+  Backend: IProcessBackend;
+  HttpFree, HttpsFree: Boolean;
 begin
   Result.Success := True;
+  FLastShutdownOutcome := shAlreadyStopped;
   AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'apache-error.log'), 'Initiating Apache shutdown...');
-  State := TServiceProcessSupervisor.ResolveOwnedProcess(
-    FConfig.ApachePid,
-    ApacheExe,
-    TPath.Combine(FPaths.LogsDir, 'httpd.pid'));
-  if not State.Running then
+  if not ReadOwnedApacheIdentity(Expected) then
   begin
-    ClearApacheState;
-    Result.Message := 'Apache stopped.';
+    if (FConfig.ApachePid = 0) and not FileExists(ApacheIdentityMarkerFile) then
+    begin
+      ClearApacheState;
+      DeleteIdentityMarker(ApacheIdentityMarkerFile);
+      Result.Message := 'Apache stopped.';
+      AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'apache-error.log'), Result.Message);
+      Exit;
+    end;
+    FLastShutdownOutcome := shIdentityUnverified;
+    Result.Success := False;
+    Result.Message := 'Refusing to stop Apache: persisted process identity could not be verified.';
+    FConfig.LastApacheError := Result.Message;
     AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'apache-error.log'), Result.Message);
     Exit;
   end;
-  if FileExists(ApacheExe) then
+  Backend := CreateDefaultProcessBackend;
+  Request := DefaultShutdownRequest(srApache, Expected);
+  Request.HelperExe := ApacheExe;
+  Request.HelperArguments := '-k stop -f "' + FPaths.ApacheHttpdConfFile + '"';
+  Request.HelperWorkingDirectory := FPaths.ApacheBinDir;
+  Request.GracefulTimeoutMs := 4000;
+  Request.ForceTimeoutMs := 4000;
+  Request.RequireCleanHelperExit := False;
+  Request.AllowForcedTermination := True;
+  Shutdown := ExecuteOwnedShutdown(Request, Backend);
+  FLastShutdownOutcome := Shutdown.Outcome;
+  if not Shutdown.Success then
   begin
-    StartResult := TProcessManager.StartDetached(
-      ApacheExe,
-      '-k stop -f "' + FPaths.ApacheHttpdConfFile + '"',
-      FPaths.ApacheBinDir);
-    if StartResult.Success then
-      TProcessManager.WaitForExit(StartResult.ProcessId, 4000);
+    Result.Success := False;
+    Result.Message := 'Failed to stop Apache cleanly: ' + RedactLifecycleDetail(Shutdown.Detail);
+    FConfig.LastApacheError := Result.Message;
+    AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'apache-error.log'), Result.Message);
+    Exit;
   end;
-
-  Result.Success := TServiceProcessSupervisor.StopOwnedProcess(State) and Result.Success;
-
-  if (State.ProcessId <> 0) and not IsTcpPortAvailable(FConfig.HttpPort) then
-  begin
-    SystemRoot := TPath.Combine(GetEnvironmentVariable('SystemRoot'), 'System32');
-    StartResult := TProcessManager.StartDetached(
-      TPath.Combine(SystemRoot, 'taskkill.exe'),
-      '/PID ' + State.ProcessId.ToString + ' /T /F',
-      SystemRoot);
-    if StartResult.Success then
-      TProcessManager.WaitForExit(StartResult.ProcessId, 4000);
-  end;
-
-  if (State.ProcessId <> 0) and FConfig.EnableSsl and (not IsTcpPortAvailable(FConfig.HttpsPort)) then
-  begin
-    SystemRoot := TPath.Combine(GetEnvironmentVariable('SystemRoot'), 'System32');
-    StartResult := TProcessManager.StartDetached(
-      TPath.Combine(SystemRoot, 'taskkill.exe'),
-      '/PID ' + State.ProcessId.ToString + ' /T /F',
-      SystemRoot);
-    if StartResult.Success then
-      TProcessManager.WaitForExit(StartResult.ProcessId, 4000);
-  end;
-
-  Sleep(1000);
-
   ClearApacheState;
-  Result.Success := Result.Success and IsTcpPortAvailable(FConfig.HttpPort) and
-    ((not FConfig.EnableSsl) or IsTcpPortAvailable(FConfig.HttpsPort));
-  if Result.Success then
-    Result.Message := 'Apache stopped.'
+  DeleteIdentityMarker(ApacheIdentityMarkerFile);
+  HttpFree := IsTcpPortAvailable(FConfig.HttpPort);
+  HttpsFree := (not FConfig.EnableSsl) or IsTcpPortAvailable(FConfig.HttpsPort);
+  if not (HttpFree and HttpsFree) then
+  begin
+    FLastShutdownOutcome := shCleanupFailed;
+    Result.Success := False;
+    Result.Message := 'Apache stopped, but a listener is still held by another process:';
+    if not HttpFree then
+      Result.Message := Result.Message + ' ' + DescribeTcpPortOwner(FConfig.HttpPort);
+    if not HttpsFree then
+      Result.Message := Result.Message + ' ' + DescribeTcpPortOwner(FConfig.HttpsPort);
+    Result.Message := Trim(Result.Message);
+    FConfig.LastApacheError := Result.Message;
+  end
   else
-    Result.Message := 'Failed to stop Apache cleanly.';
+    Result.Message := 'Apache stopped (' + ShutdownOutcomeToText(Shutdown.Outcome) + ').';
   AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'apache-error.log'), Result.Message);
 end;
 

@@ -256,6 +256,7 @@ type
     FLastDbPortChecked: Integer;
     FLastActivityLogWriteTime: TDateTime;
     FStatusRefreshBusy: Boolean;
+    FStatusRefreshSuspended: Boolean;
     FStartupActionExecuted: Boolean;
     FActivityMemo: TMemo;
     FVHostEmptyLabel: TLabel;
@@ -3237,6 +3238,9 @@ end;
 procedure TMainForm.SetStatusRefreshEnabled(const AEnabled: Boolean);
 begin
   if Assigned(FStatusRefreshTimer) then
+  if AEnabled and FStatusRefreshSuspended then
+    Exit;
+  if Assigned(FStatusRefreshTimer) then
     FStatusRefreshTimer.Enabled := AEnabled;
 end;
 
@@ -4684,6 +4688,8 @@ procedure TMainForm.ApacheStartClick(Sender: TObject);
 begin
   if not SaveUiIntoState then
     Exit;
+  FStatusRefreshSuspended := True;
+  SetStatusRefreshEnabled(False);
   ApacheStartButton.Enabled := False;
   ApacheStopButton.Enabled := False;
   ApacheRestartButton.Enabled := False;
@@ -4692,7 +4698,15 @@ begin
     var
       ResultInfo: TRuntimeActionResult;
     begin
-      ResultInfo := FRuntime.StartApache;
+      try
+        ResultInfo := FRuntime.StartApache;
+      except
+        on E: Exception do
+        begin
+          ResultInfo.Success := False;
+          ResultInfo.Message := 'Apache start error: ' + E.Message;
+        end;
+      end;
       QueueUiUpdate(
         procedure
         begin
@@ -4703,6 +4717,8 @@ begin
           ApacheStartButton.Enabled := True;
           ApacheStopButton.Enabled := True;
           ApacheRestartButton.Enabled := True;
+          FStatusRefreshSuspended := False;
+          SetStatusRefreshEnabled(True);
           if ResultInfo.Success and FConfig.OpenDashboardAfterStart then
             LaunchDashboardIfHealthy;
         end);
@@ -4712,6 +4728,8 @@ end;
 procedure TMainForm.ApacheStopClick(Sender: TObject);
 begin
   SetStatusRefreshEnabled(False);
+  FStatusRefreshSuspended := True;
+  SetStatusRefreshEnabled(False);
   ApacheStartButton.Enabled := False;
   ApacheStopButton.Enabled := False;
   ApacheRestartButton.Enabled := False;
@@ -4720,7 +4738,15 @@ begin
     var
       ResultInfo: TRuntimeActionResult;
     begin
-      ResultInfo := FRuntime.StopApache;
+      try
+        ResultInfo := FRuntime.StopApache;
+      except
+        on E: Exception do
+        begin
+          ResultInfo.Success := False;
+          ResultInfo.Message := 'Apache stop error: ' + E.Message;
+        end;
+      end;
       QueueUiUpdate(
         procedure
         begin
@@ -4733,6 +4759,8 @@ begin
             ApacheStartButton.Enabled := True;
             ApacheStopButton.Enabled := True;
             ApacheRestartButton.Enabled := True;
+          FStatusRefreshSuspended := False;
+          SetStatusRefreshEnabled(True);
           end;
         end);
     end);
@@ -4742,6 +4770,8 @@ procedure TMainForm.ApacheRestartClick(Sender: TObject);
 begin
   if not SaveUiIntoState then
     Exit;
+  FStatusRefreshSuspended := True;
+  SetStatusRefreshEnabled(False);
   ApacheStartButton.Enabled := False;
   ApacheStopButton.Enabled := False;
   ApacheRestartButton.Enabled := False;
@@ -4750,7 +4780,15 @@ begin
     var
       ResultInfo: TRuntimeActionResult;
     begin
-      ResultInfo := FRuntime.RestartApache;
+      try
+        ResultInfo := FRuntime.RestartApache;
+      except
+        on E: Exception do
+        begin
+          ResultInfo.Success := False;
+          ResultInfo.Message := 'Apache restart error: ' + E.Message;
+        end;
+      end;
       QueueUiUpdate(
         procedure
         begin
@@ -4759,6 +4797,8 @@ begin
           ApacheStartButton.Enabled := True;
           ApacheStopButton.Enabled := True;
           ApacheRestartButton.Enabled := True;
+          FStatusRefreshSuspended := False;
+          SetStatusRefreshEnabled(True);
         end);
     end);
 end;
@@ -4769,7 +4809,14 @@ var
 begin
   if not SaveUiIntoState then
     Exit;
-  ResultInfo := TStartProgressForm.ExecuteStart(Self, FRuntime, FConfig, FPaths);
+  FStatusRefreshSuspended := True;
+  SetStatusRefreshEnabled(False);
+  try
+    ResultInfo := TStartProgressForm.ExecuteStart(Self, FRuntime, FConfig, FPaths);
+  finally
+    FStatusRefreshSuspended := False;
+    SetStatusRefreshEnabled(True);
+  end;
   AppendStatus(ResultInfo.Message);
   FConfig.Save(FPaths);
   RefreshStatus;
@@ -4781,7 +4828,42 @@ var
 begin
   SetStatusRefreshEnabled(False);
   try
-  ResultInfo := FRuntime.StopMariaDb;
+  FStatusRefreshSuspended := True;
+  SetStatusRefreshEnabled(False);
+  MariaStartButton.Enabled := False;
+  MariaStopButton.Enabled := False;
+  MariaRestartButton.Enabled := False;
+  StartBackgroundThread(
+    procedure
+    var
+      ResultInfo: TRuntimeActionResult;
+    begin
+      try
+        ResultInfo := FRuntime.StopMariaDb;
+      except
+        on E: Exception do
+        begin
+          ResultInfo.Success := False;
+          ResultInfo.Message := 'MariaDB stop error: ' + E.Message;
+        end;
+      end;
+      QueueUiUpdate(
+        procedure
+        begin
+          try
+            AppendStatus(ResultInfo.Message);
+            FConfig.Save(FPaths);
+            RefreshStatus;
+          finally
+            FStatusRefreshSuspended := False;
+            SetStatusRefreshEnabled(True);
+            MariaStartButton.Enabled := True;
+            MariaStopButton.Enabled := True;
+            MariaRestartButton.Enabled := True;
+          end;
+        end);
+    end);
+  Exit;
   AppendStatus(ResultInfo.Message);
   FConfig.Save(FPaths);
   RefreshStatus;
@@ -4796,7 +4878,42 @@ var
 begin
   if not SaveUiIntoState then
     Exit;
-  ResultInfo := FRuntime.RestartMariaDb;
+  FStatusRefreshSuspended := True;
+  SetStatusRefreshEnabled(False);
+  MariaStartButton.Enabled := False;
+  MariaStopButton.Enabled := False;
+  MariaRestartButton.Enabled := False;
+  StartBackgroundThread(
+    procedure
+    var
+      ResultInfo: TRuntimeActionResult;
+    begin
+      try
+        ResultInfo := FRuntime.RestartMariaDb;
+      except
+        on E: Exception do
+        begin
+          ResultInfo.Success := False;
+          ResultInfo.Message := 'MariaDB restart error: ' + E.Message;
+        end;
+      end;
+      QueueUiUpdate(
+        procedure
+        begin
+          try
+            AppendStatus('MariaDB restart: ' + ResultInfo.Message);
+            FConfig.Save(FPaths);
+            RefreshStatus;
+          finally
+            FStatusRefreshSuspended := False;
+            SetStatusRefreshEnabled(True);
+            MariaStartButton.Enabled := True;
+            MariaStopButton.Enabled := True;
+            MariaRestartButton.Enabled := True;
+          end;
+        end);
+    end);
+  Exit;
   AppendStatus('MariaDB restart: ' + ResultInfo.Message);
   FConfig.Save(FPaths);
   RefreshStatus;
@@ -4820,6 +4937,8 @@ begin
   if not FConfig.ApacheRunning then
   begin
     ShowBusyState('Starting Apache...');
+    SetStatusRefreshEnabled(False);
+    FStatusRefreshSuspended := True;
     StartBackgroundThread(
       procedure
       var
@@ -4838,6 +4957,8 @@ begin
           procedure
           begin
             HideBusyState();
+            FStatusRefreshSuspended := False;
+            SetStatusRefreshEnabled(True);
             if ErrMsg <> '' then
               AppendStatus('Start all phase - Apache exception: ' + ErrMsg)
             else
@@ -4873,6 +4994,8 @@ begin
   end;
 
   ShowBusyState('Stopping all services...');
+  FStatusRefreshSuspended := True;
+  SetStatusRefreshEnabled(False);
   StartBackgroundThread(
     procedure
     var
@@ -4909,6 +5032,7 @@ begin
             AppendStatus('Stop all phase - MariaDB: ' + MariaResult.Message);
             
           AppendStatus('Stop all completed.');
+          FStatusRefreshSuspended := False;
           FConfig.Save(FPaths);
           RefreshStatus;
           SetStatusRefreshEnabled(True);

@@ -10,6 +10,7 @@ uses
   Core.UniWamp.Config,
   Core.UniWamp.ApacheManager,
   Core.UniWamp.MariaDbManager,
+  Core.UniWamp.ServiceLifecycle,
   Core.UniWamp.Types,
   Core.UniWamp.Interfaces,
   Core.UniWamp.Paths;
@@ -26,6 +27,7 @@ type
     FHostsFilePathOverride: string;
     FApacheManager: IApacheManager;
     FMariaDbManager: IMariaDbManager;
+    FServiceGate: TServiceOperationGate;
     function ApacheModuleForSelectedPhp: string;
     function ResolvePortablePath(const PathValue: string): string;
     function CmderExe: string;
@@ -215,6 +217,7 @@ begin
   FPaths := Paths;
   FConfig := Config;
   FHostsFilePathOverride := AHostsFilePathOverride;
+  FServiceGate := TServiceOperationGate.Create;
   FApacheManager := TApacheManager.Create(
     FPaths,
     FConfig,
@@ -241,6 +244,7 @@ destructor TUniWampRuntime.Destroy;
 begin
   FApacheManager := nil;
   FMariaDbManager := nil;
+  FServiceGate.Free;
   inherited Destroy;
 end;
 
@@ -1135,33 +1139,93 @@ end;
 
 function TUniWampRuntime.StartApache: TRuntimeActionResult;
 begin
-  SyncPhpVersions;
-  Result := FApacheManager.Start;
+  if not FServiceGate.TryEnterService(srApache) then
+  begin
+    Result.Success := False;
+    Result.Message := 'Another service operation is already in progress.';
+    Exit;
+  end;
+  try
+    SyncPhpVersions;
+    Result := FApacheManager.Start;
+  finally
+    FServiceGate.LeaveService(srApache);
+  end;
 end;
 
 function TUniWampRuntime.StopApache: TRuntimeActionResult;
 begin
-  Result := FApacheManager.Stop;
+  if not FServiceGate.TryEnterService(srApache) then
+  begin
+    Result.Success := False;
+    Result.Message := 'Another service operation is already in progress.';
+    Exit;
+  end;
+  try
+    Result := FApacheManager.Stop;
+  finally
+    FServiceGate.LeaveService(srApache);
+  end;
 end;
 
 function TUniWampRuntime.RestartApache: TRuntimeActionResult;
 begin
-  Result := FApacheManager.Restart;
+  if not FServiceGate.TryEnterService(srApache) then
+  begin
+    Result.Success := False;
+    Result.Message := 'Another service operation is already in progress.';
+    Exit;
+  end;
+  try
+    Result := FApacheManager.Restart;
+  finally
+    FServiceGate.LeaveService(srApache);
+  end;
 end;
 
 function TUniWampRuntime.StartMariaDb: TRuntimeActionResult;
 begin
-  Result := FMariaDbManager.Start;
+  if not FServiceGate.TryEnterService(srMariaDb) then
+  begin
+    Result.Success := False;
+    Result.Message := 'Another service operation is already in progress.';
+    Exit;
+  end;
+  try
+    Result := FMariaDbManager.Start;
+  finally
+    FServiceGate.LeaveService(srMariaDb);
+  end;
 end;
 
 function TUniWampRuntime.StopMariaDb: TRuntimeActionResult;
 begin
-  Result := FMariaDbManager.Stop;
+  if not FServiceGate.TryEnterService(srMariaDb) then
+  begin
+    Result.Success := False;
+    Result.Message := 'Another service operation is already in progress.';
+    Exit;
+  end;
+  try
+    Result := FMariaDbManager.Stop;
+  finally
+    FServiceGate.LeaveService(srMariaDb);
+  end;
 end;
 
 function TUniWampRuntime.RestartMariaDb: TRuntimeActionResult;
 begin
-  Result := FMariaDbManager.Restart;
+  if not FServiceGate.TryEnterService(srMariaDb) then
+  begin
+    Result.Success := False;
+    Result.Message := 'Another service operation is already in progress.';
+    Exit;
+  end;
+  try
+    Result := FMariaDbManager.Restart;
+  finally
+    FServiceGate.LeaveService(srMariaDb);
+  end;
 end;
 
 
@@ -1170,7 +1234,17 @@ end;
 
 function TUniWampRuntime.SetMariaDbRootPassword(const NewPassword: string): TRuntimeActionResult;
 begin
-  Result := FMariaDbManager.SetRootPassword(NewPassword);
+  if not FServiceGate.TryEnterService(srMariaDb) then
+  begin
+    Result.Success := False;
+    Result.Message := 'Another service operation is already in progress.';
+    Exit;
+  end;
+  try
+    Result := FMariaDbManager.SetRootPassword(NewPassword);
+  finally
+    FServiceGate.LeaveService(srMariaDb);
+  end;
 end;
 
 function TUniWampRuntime.LaunchUrl(const Url: string): TRuntimeActionResult;

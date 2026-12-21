@@ -217,3 +217,52 @@ exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behav
   - Reason for deferral: parser/path helpers, conflict logic and a garbage/undecryptable credential
   file are unit-tested deterministically; a real cross-machine DPAPI blob transfer requires a
   native Windows qualification run.
+
+## BR04 Native Qualification Items (open, release-blocking)
+
+- **NQ-19 — Apache live ownership, descendants and cleanup failures.** On a qualified Windows
+  host with disposable Apache, verify graceful stop of an owned process, foreign listener left
+  untouched (busy-port stop message names the owner), port reacquired after original Apache
+  exit, PID reuse during shutdown, unknown background descendants remain untouched, stale
+  marker refusal when the configured PID is 0, marker-write-failure cleanup after readiness,
+  and injected cleanup/forced-termination failure reporting preserves the primary error.
+  - Reason for deferral: DUnitX uses fake process backends and disposable paths only; live
+    process creation/termination and foreign-listener scenarios need a native run.
+- **NQ-20 — Apache live HTTP/HTTPS readiness.** Start real Apache and verify readiness requires
+  an owned process plus valid HTTP (and HTTPS when configured), process-alive-but-HTTP-unavailable
+  fails safely, startup timeout and cancellation stop waiting promptly, and cancellation cleans up.
+  - Reason for deferral: unit tests use fake probes; no live Apache startup in the sandbox.
+- **NQ-21 — MariaDB live authenticated shutdown and credential lifetime.** With a disposable
+  password-protected test instance, verify authenticated shutdown succeeds with the protected
+  option file first and `--user=root` (BR04-R1 fix), wrong password/auth failure never forces
+  termination, missing/undecryptable credential is reported without fallback, helper
+  missing/launch-failure/nonzero/timeout behavior is correct, the temporary option file
+  survives until helper exit and is removed afterward, retained-file diagnostics name the path
+  and late helper exit removes the file, stale `mariadb-auth-*.cnf` files older than 24 hours
+  are swept on the next stop, password never appears in arguments/diagnostics/logs, a
+  helper-succeeds-but-server-alive case is reported, and a foreign database instance on the
+  port remains untouched.
+  - Reason for deferral: tests use fake helpers, fake probes and temporary option files; real
+    MariaDB process/database qualification is required natively.
+- **NQ-22 — Resource-handle stress and partial startup cleanup.** Repeated start/stop cycles must
+  not leak process handles; failed startup must clean up partial process/listener/credential
+  state (including marker-write failure after successful readiness for both managers, with PID
+  retained when cleanup fails); primary errors must survive cleanup exceptions.
+  - Reason for deferral: deterministic control-flow assertions exist, but handle-leak stress and
+    real failed-start cleanup require native execution.
+- **NQ-24 — BR04-R1 verified-handle termination on a native host.** Confirm
+  `TerminateVerifiedProcess` terminates only an owned process whose creation time and executable
+  path still match the opened handle, rejects a mutated identity, and leaves foreign processes
+  untouched under repeated verification/termination races.
+  - Reason for deferral: one deterministic own-child positive/negative case runs in DUnitX;
+    multi-process race stress requires native execution.
+- **NQ-25 — BR04-R1 dedicated BR04 test-unit extraction.** Extract the BR04 tests from
+  `Test.UniWamp.MariaDbAuth.pas` into `Test.UniWamp.ServiceLifecycle.pas`,
+  `Test.UniWamp.ServiceOwnership.pas` and `Test.UniWamp.ServiceReadiness.pas` once adding new
+  test files is approved; assertions must be preserved.
+  - Reason for deferral: the workspace guard rejects creating new test files (Task 6 blocked).
+- **NQ-23 — UI lifecycle and callback lifetime.** On a desktop session verify duplicate
+  start/stop clicks are rejected, Start All orders MariaDB before Apache, Stop All orders Apache
+  before MariaDB, application close during an active operation waits/refuses cleanly without
+  orphaned callbacks after form destruction, and status refresh does not race transitions.
+  - Reason for deferral: VCL UI/message-loop behavior is not exercised in console DUnitX tests.

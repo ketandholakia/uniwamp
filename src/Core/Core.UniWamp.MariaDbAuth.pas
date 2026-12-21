@@ -6,9 +6,14 @@ uses
   System.SysUtils,
   Core.UniWamp.Paths;
 
+const
+  MariaDbCredentialFilePattern = 'mariadb-auth-*.cnf';
+
 function CreateMariaDbDefaultsExtraFile(const Paths: TAppPaths; const Password: string;
   out FileName, ErrorMessage: string): Boolean;
 procedure DeleteMariaDbDefaultsExtraFile(const FileName: string);
+function CleanupStaleMariaDbCredentialFiles(const TmpDir: string;
+  const MinAgeSeconds: Cardinal): Integer;
 function PrependDefaultsExtraFileArg(const DefaultsFileName, Arguments: string): string;
 function BuildMariaDbSourceFileArgs(const SqlFileName, DefaultsFileName: string): string;
 
@@ -69,6 +74,30 @@ procedure DeleteMariaDbDefaultsExtraFile(const FileName: string);
 begin
   if (Trim(FileName) <> '') and TFile.Exists(FileName) then
     TFile.Delete(FileName);
+end;
+
+function CleanupStaleMariaDbCredentialFiles(const TmpDir: string;
+  const MinAgeSeconds: Cardinal): Integer;
+var
+  FileName: string;
+  AgeSeconds: Double;
+begin
+  Result := 0;
+  if (Trim(TmpDir) = '') or not TDirectory.Exists(TmpDir) then
+    Exit;
+  for FileName in TDirectory.GetFiles(TmpDir, MariaDbCredentialFilePattern) do
+  begin
+    try
+      AgeSeconds := (Now - TFile.GetLastWriteTime(FileName)) * SecsPerDay;
+      if (AgeSeconds < 0) or (AgeSeconds < MinAgeSeconds) then
+        Continue;
+      TFile.Delete(FileName);
+      Inc(Result);
+    except
+      on E: Exception do
+        ; // Best effort: an in-use credential file is retried by a later sweep.
+    end;
+  end;
 end;
 
 function PrependDefaultsExtraFileArg(const DefaultsFileName, Arguments: string): string;

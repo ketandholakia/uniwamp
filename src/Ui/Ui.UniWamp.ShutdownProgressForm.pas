@@ -30,6 +30,10 @@ type
     FPaths: TAppPaths;
     FExecuted: Boolean;
     FSuccess: Boolean;
+    FFinished: Boolean;
+    FShuttingDown: Boolean;
+    FShutdownThread: TThread;
+    FUiUpdateQueueThread: TThread;
     HeaderPanel: TPanel;
     StatusPanel: TPanel;
     DetailsMemo: TMemo;
@@ -37,10 +41,14 @@ type
     procedure AddMessage(const Text: string);
     procedure AppendActivityLog(const Text: string);
     procedure FormShow(Sender: TObject);
+    procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+    procedure QueueUiStep(const Text: string; const Position: Integer;
+      const AppendLog: Boolean);
     procedure RunShutdown;
     procedure WmRunShutdown(var Message: TMessage); message WM_RUN_SHUTDOWN;
   public
     constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
     class function ExecuteShutdown(AOwner: TComponent; Runtime: TUniWampRuntime;
       Config: TUniWampConfig; const Paths: TAppPaths): Boolean; static;
   end;
@@ -108,7 +116,27 @@ begin
   DetailsMemo.ScrollBars := ssVertical;
   DetailsMemo.WordWrap := True;
 
+  FUiUpdateQueueThread := TThread.CreateAnonymousThread(
+    procedure
+    begin
+    end);
+
   OnShow := FormShow;
+  OnCloseQuery := FormCloseQuery;
+end;
+
+destructor TShutdownProgressForm.Destroy;
+begin
+  FShuttingDown := True;
+  if Assigned(FShutdownThread) then
+  begin
+    FShutdownThread.WaitFor;
+    FShutdownThread.Free;
+    FShutdownThread := nil;
+  end;
+  TThread.RemoveQueuedEvents(FUiUpdateQueueThread);
+  FUiUpdateQueueThread.Free;
+  inherited;
 end;
 
 class function TShutdownProgressForm.ExecuteShutdown(AOwner: TComponent;
@@ -155,64 +183,113 @@ begin
   PostMessage(Handle, WM_RUN_SHUTDOWN, 0, 0);
 end;
 
+procedure TShutdownProgressForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := FFinished;
+end;
+
+procedure TShutdownProgressForm.QueueUiStep(const Text: string;
+  const Position: Integer; const AppendLog: Boolean);
+begin
+  TThread.Queue(FUiUpdateQueueThread,
+    procedure
+    begin
+      if FShuttingDown then
+        Exit;
+      ProgressBar.Position := Position;
+      AddMessage(Text);
+      if AppendLog then
+        AppendActivityLog('Shutdown cleanup: ' + Text);
+    end);
+end;
+
 procedure TShutdownProgressForm.WmRunShutdown(var Message: TMessage);
 begin
   RunShutdown;
-  if FSuccess then
-    ModalResult := mrOk
-  else
-    ModalResult := mrCancel;
 end;
 
 procedure TShutdownProgressForm.RunShutdown;
-var
-  ResultInfo: TRuntimeActionResult;
 begin
   FSuccess := True;
+  FFinished := False;
   ProgressBar.Position := 15;
   AddMessage('Shutdown sequence started.');
 
-  if FConfig.MariaDbRunning or TProcessManager.IsRunning(FConfig.MariaDbPid) then
-  begin
-    AddMessage('Stopping MariaDB service...');
-    ResultInfo := FRuntime.StopMariaDb;
-    ProgressBar.Position := 45;
-    AddMessage(ResultInfo.Message);
-    AppendActivityLog('Shutdown cleanup: ' + ResultInfo.Message);
-    FSuccess := FSuccess and ResultInfo.Success;
-  end
-  else
-  begin
-    ProgressBar.Position := 45;
-    AddMessage('MariaDB is already stopped.');
-  end;
+  FShutdownThread := TThread.CreateAnonymousThread(
+    procedure
+    var
+      AllOk: Boolean;
+      StopResult: TRuntimeActionResult;
+    begin
+      AllOk := True;
+      try
+        if FConfig.MariaDbRunning or TProcessManager.IsRunning(FConfig.MariaDbPid) then
+        begin
+          QueueUiStep('Stopping MariaDB service...', 20, False);
+          try
+            StopResult := FRuntime.StopMariaDb;
+          except
+            on E: Exception do
+            begin
+              StopResult.Success := False;
+              StopResult.Message := 'MariaDB stop error: ' + E.Message;
+            end;
+          end;
+          AllOk := AllOk and StopResult.Success;
+          QueueUiStep(StopResult.Message, 45, True);
+        end
+        else
+          QueueUiStep('MariaDB is already stopped.', 45, False);
 
-  if FConfig.ApacheRunning or TProcessManager.IsRunning(FConfig.ApachePid) then
-  begin
-    AddMessage('Stopping Apache service...');
-    ResultInfo := FRuntime.StopApache;
-    ProgressBar.Position := 80;
-    AddMessage(ResultInfo.Message);
-    AddMessage('PHP runtime unloaded with Apache shutdown.');
-    AppendActivityLog('Shutdown cleanup: ' + ResultInfo.Message);
-    FSuccess := FSuccess and ResultInfo.Success;
-  end
-  else
-  begin
-    ProgressBar.Position := 80;
-    AddMessage('Apache is already stopped. PHP runtime is not active.');
-  end;
+        if FConfig.ApacheRunning or TProcessManager.IsRunning(FConfig.ApachePid) then
+        begin
+          QueueUiStep('Stopping Apache service...', 50, False);
+          try
+            StopResult := FRuntime.StopApache;
+          except
+            on E: Exception do
+            begin
+              StopResult.Success := False;
+              StopResult.Message := 'Apache stop error: ' + E.Message;
+            end;
+          end;
+          AllOk := AllOk and StopResult.Success;
+          QueueUiStep(StopResult.Message, 80, True);
+          QueueUiStep('PHP runtime unloaded with Apache shutdown.', 80, False);
+        end
+        else
+          QueueUiStep('Apache is already stopped. PHP runtime is not active.', 80, False);
+      except
+        on E: Exception do
+        begin
+          AllOk := False;
+          QueueUiStep('Shutdown cleanup exception: ' + E.Message, 50, False);
+        end;
+      end;
 
-  if FSuccess then
-  begin
-    AddMessage('Shutdown cleanup completed. Closing application.');
-    ProgressBar.Position := ProgressBar.Max;
-  end
-  else
-  begin
-    AddMessage('Shutdown cleanup failed. Application will remain open.');
-    ProgressBar.Position := ProgressBar.Max div 2;
-  end;
+      TThread.Queue(FUiUpdateQueueThread,
+        procedure
+        begin
+          if FShuttingDown then
+            Exit;
+          FSuccess := AllOk;
+          FFinished := True;
+          if AllOk then
+          begin
+            AddMessage('Shutdown cleanup completed. Closing application.');
+            ProgressBar.Position := ProgressBar.Max;
+            ModalResult := mrOk;
+          end
+          else
+          begin
+            AddMessage('Shutdown cleanup failed. Application will remain open.');
+            ProgressBar.Position := ProgressBar.Max div 2;
+            ModalResult := mrCancel;
+          end;
+        end);
+    end);
+  FShutdownThread.FreeOnTerminate := False;
+  FShutdownThread.Start;
 end;
 
 end.

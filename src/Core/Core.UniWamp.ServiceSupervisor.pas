@@ -3,13 +3,15 @@ unit Core.UniWamp.ServiceSupervisor;
 interface
 
 uses
-  System.SysUtils;
+  System.SysUtils,
+  Core.UniWamp.ServiceLifecycle;
 
 type
   TServiceProcessState = record
     Running: Boolean;
     ProcessId: Cardinal;
     Source: string;
+    Identity: TProcessIdentity;
   end;
 
   TServiceProcessSupervisor = class
@@ -24,8 +26,7 @@ implementation
 
 uses
   System.Classes,
-  System.IOUtils,
-  Core.UniWamp.ProcessManager;
+  System.IOUtils;
 
 class function TServiceProcessSupervisor.ResolveOwnedProcess(
   const StoredProcessId: Cardinal; const ExpectedExePath, PidFileName: string): TServiceProcessState;
@@ -33,18 +34,40 @@ var
   PidText: string;
   ParsedPid: UInt64;
   FilePid: Cardinal;
+  ErrorMessage: string;
+  Backend: IProcessBackend;
+  Found: TServiceProcessState;
+
+  function TryResolve(const Candidate: Cardinal; const Source: string): Boolean;
+  var
+    Identity: TProcessIdentity;
+  begin
+    Result := False;
+    if Candidate = 0 then
+      Exit;
+    Identity := Default(TProcessIdentity);
+    if not Backend.GetProcessIdentity(Candidate, Identity, ErrorMessage) then
+      Exit;
+    if not SameText(NormalizeIdentityPath(Identity.ImagePath), NormalizeIdentityPath(ExpectedExePath)) then
+      Exit;
+    Found.Running := True;
+    Found.ProcessId := Candidate;
+    Found.Source := Source;
+    Found.Identity := Identity;
+    Result := True;
+  end;
+
 begin
   Result.Running := False;
   Result.ProcessId := 0;
   Result.Source := '';
+  Result.Identity := Default(TProcessIdentity);
+  Found := Result;
+  Backend := CreateDefaultProcessBackend;
 
-  if (StoredProcessId <> 0) and
-     TProcessManager.IsRunning(StoredProcessId) and
-     TProcessManager.IsProcessExecutable(StoredProcessId, ExpectedExePath) then
+  if (StoredProcessId <> 0) and TryResolve(StoredProcessId, 'stored') then
   begin
-    Result.Running := True;
-    Result.ProcessId := StoredProcessId;
-    Result.Source := 'stored';
+    Result := Found;
     Exit;
   end;
 
@@ -63,21 +86,27 @@ begin
     Exit;
 
   FilePid := Cardinal(ParsedPid);
-  if TProcessManager.IsRunning(FilePid) and
-     TProcessManager.IsProcessExecutable(FilePid, ExpectedExePath) then
-  begin
-    Result.Running := True;
-    Result.ProcessId := FilePid;
-    Result.Source := 'pid-file';
-  end;
+  if TryResolve(FilePid, 'pid-file') then
+    Result := Found;
 end;
 
 class function TServiceProcessSupervisor.StopOwnedProcess(
   const State: TServiceProcessState; const ForceAfterMs: Cardinal): Boolean;
+var
+  Backend: IProcessBackend;
+  Status: TIdentityStatus;
+  ErrorMessage: string;
 begin
   if not State.Running or (State.ProcessId = 0) then
     Exit(True);
-  Result := TProcessManager.StopProcess(State.ProcessId, ForceAfterMs);
+  if (State.Identity.ProcessId = 0) or (State.Identity.ImagePath = '') or
+     (State.Identity.CreationTime = 0) then
+    Exit(False);
+  Backend := CreateDefaultProcessBackend;
+  Status := VerifyProcessIdentity(State.Identity, Backend);
+  if Status <> idVerified then
+    Exit(False);
+  Result := Backend.TerminateVerifiedProcess(State.Identity, ErrorMessage);
 end;
 
 end.

@@ -7,7 +7,8 @@ uses
   Core.UniWamp.Config,
   Core.UniWamp.Paths,
   Core.UniWamp.Types,
-  Core.UniWamp.ServiceSupervisor;
+  Core.UniWamp.ServiceSupervisor,
+  Core.UniWamp.ServiceLifecycle;
 
 type
   IMariaDbManager = interface
@@ -23,16 +24,21 @@ type
   private
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
+    FLastShutdownOutcome: TShutdownOutcome;
     function MariaDbExe: string;
     function MariaDbInstallDbExe: string;
     function MysqlAdminExe: string;
     function MariaDbSystemDatabaseReady(const MysqlDir: string): Boolean;
     function ValidateMariaDbPorts(out ErrorMessage: string): Boolean;
     function EnsureMariaDbInitialized(out ErrorMessage: string): Boolean;
-    function WaitForMariaDbStartup(const ProcessId: Cardinal; out ErrorMessage: string): Boolean;
+    function WaitForMariaDbStartup(const ProcessId: Cardinal; out ErrorMessage: string;
+      out ProcessRetained: Boolean): Boolean;
+    function ShutdownOwnedMariaDb(const Expected: TProcessIdentity): TShutdownResult;
     procedure ApplyMariaDbState(const State: TServiceProcessState);
     procedure ClearMariaDbState;
     procedure FailMariaDbStart(const ErrorMessage: string);
+    function MariaDbIdentityMarkerFile: string;
+    function ReadOwnedMariaDbIdentity(out Identity: TProcessIdentity): Boolean;
   public
     constructor Create(const Paths: TAppPaths; Config: TUniWampConfig);
     function IsRunning: Boolean;
@@ -40,6 +46,7 @@ type
     function Stop: TRuntimeActionResult;
     function Restart: TRuntimeActionResult;
     function SetRootPassword(const NewPassword: string): TRuntimeActionResult;
+    property LastShutdownOutcome: TShutdownOutcome read FLastShutdownOutcome;
   end;
 
 implementation
@@ -65,6 +72,25 @@ end;
 function TMariaDbManager.MariaDbExe: string;
 begin
   Result := TPath.Combine(FPaths.MariaDbBinDir, 'mariadbd.exe');
+end;
+
+function TMariaDbManager.MariaDbIdentityMarkerFile: string;
+begin
+  Result := TPath.Combine(FPaths.LogsDir, 'mariadb.identity');
+end;
+
+function TMariaDbManager.ReadOwnedMariaDbIdentity(out Identity: TProcessIdentity): Boolean;
+begin
+  Result := ReadIdentityMarker(MariaDbIdentityMarkerFile, Identity);
+  if Result and not (IsIdentityBoundToService(Identity, FPaths.AppRoot, srMariaDb) and
+    SameText(ExpandFileName(Identity.ImagePath), ExpandFileName(MariaDbExe))) then
+  begin
+    Identity.ProcessId := 0;
+    Identity.CreationTime := 0;
+    Identity.ImagePath := '';
+    Identity.RootDir := '';
+    Result := False;
+  end;
 end;
 
 function TMariaDbManager.MariaDbInstallDbExe: string;
@@ -99,13 +125,20 @@ end;
 function TMariaDbManager.IsRunning: Boolean;
 var
   State: TServiceProcessState;
+  Identity: TProcessIdentity;
 begin
-  State := TServiceProcessSupervisor.ResolveOwnedProcess(
-    FConfig.MariaDbPid,
-    MariaDbExe,
-    '');
+  State.Running := False;
+  State.ProcessId := 0;
+  State.Source := 'verified-identity';
+  if ReadOwnedMariaDbIdentity(Identity) and
+    (VerifyProcessIdentity(Identity, CreateDefaultProcessBackend) = idVerified) then
+  begin
+    State.Running := True;
+    State.ProcessId := Identity.ProcessId;
+  end;
   Result := State.Running;
-  ApplyMariaDbState(State);
+  if State.Running or (FConfig.MariaDbPid = 0) then
+    ApplyMariaDbState(State);
 end;
 
 procedure TMariaDbManager.ApplyMariaDbState(const State: TServiceProcessState);
@@ -256,44 +289,137 @@ begin
   Result := True;
 end;
 
-function TMariaDbManager.WaitForMariaDbStartup(const ProcessId: Cardinal; out ErrorMessage: string): Boolean;
+function TMariaDbManager.ShutdownOwnedMariaDb(const Expected: TProcessIdentity): TShutdownResult;
+const
+  StaleCredentialAgeSeconds = 24 * 60 * 60;
+var
+  Backend: IProcessBackend;
+  Request: TShutdownRequest;
+  Password, DefaultsFileName, AuthError: string;
+begin
+  Result.Success := False;
+  Result.Outcome := shIdentityUnverified;
+  Result.ProcessId := Expected.ProcessId;
+  Result.Detail := '';
+  Result.HelperExited := True;
+  CleanupStaleMariaDbCredentialFiles(FPaths.TmpDir, StaleCredentialAgeSeconds);
+  Backend := CreateDefaultProcessBackend;
+  Request := DefaultShutdownRequest(srMariaDb, Expected);
+  Request.HelperExe := MysqlAdminExe;
+  Request.HelperWorkingDirectory := FPaths.MariaDbBinDir;
+  Request.GracefulTimeoutMs := 8000;
+  Request.ForceTimeoutMs := 4000;
+  Request.RequireCleanHelperExit := True;
+  Request.AllowForcedTermination := False;
+  Password := Trim(FConfig.MariaDbRootPassword);
+  if (Password = '') and HasUnavailableMariaDbRootPassword(FPaths) then
+  begin
+    Result.Outcome := shCredentialUnavailable;
+    Result.Detail := 'Protected MariaDB credential exists but could not be decrypted.';
+    Exit;
+  end;
+  if Password = '' then
+    Password := Trim(LoadMariaDbRootPassword(FPaths));
+  DefaultsFileName := '';
+  if Password <> '' then
+  begin
+    if not CreateMariaDbDefaultsExtraFile(FPaths, Password, DefaultsFileName, AuthError) then
+    begin
+      Result.Outcome := shCredentialUnavailable;
+      Result.Detail := RedactLifecycleDetail('Protected temporary credential file could not be created: ' + AuthError);
+      Exit;
+    end;
+  end;
+  try
+    Request.HelperArguments := BuildMariaDbAuthenticatedShutdownArgs(DefaultsFileName, FConfig.DatabasePort);
+    Result := ExecuteOwnedShutdown(Request, Backend);
+  finally
+    FinalizeOwnedShutdownCredentialFile(DefaultsFileName, Result.HelperExited, Result);
+  end;
+end;
+
+function TMariaDbManager.WaitForMariaDbStartup(const ProcessId: Cardinal; out ErrorMessage: string;
+  out ProcessRetained: Boolean): Boolean;
 const
   StartupTimeoutMs = 30000;
   PollIntervalMs = 250;
 var
-  StartTick: UInt64;
+  Backend: IProcessBackend;
+  Expected: TProcessIdentity;
+  Options: TReadinessOptions;
+  Outcome: TReadinessOutcome;
+  Shutdown: TShutdownResult;
+  MarkerError: string;
 begin
   Result := False;
   ErrorMessage := '';
-  StartTick := GetTickCount64;
-  repeat
-    if not TProcessManager.IsRunning(ProcessId) then
-    begin
-      ErrorMessage := 'MariaDB exited before it finished starting.';
-      Exit;
-    end;
-    if not IsTcpPortAvailable(FConfig.DatabasePort) then
+  ProcessRetained := False;
+  Backend := CreateDefaultProcessBackend;
+  if not Backend.GetProcessIdentity(ProcessId, Expected, ErrorMessage) then
+  begin
+    ErrorMessage := 'MariaDB process identity could not be established: ' + ErrorMessage;
+    Exit;
+  end;
+  Expected := BuildServiceIdentity(Expected, FPaths.AppRoot, srMariaDb);
+  if not SameText(ExpandFileName(Expected.ImagePath), ExpandFileName(MariaDbExe)) then
+  begin
+    ErrorMessage := 'MariaDB process identity does not match the managed mariadbd executable.';
+    Exit;
+  end;
+  SetLength(Options.Ports, 1);
+  Options.Ports[0] := FConfig.DatabasePort;
+  Options.HttpPort := 0;
+  Options.HttpsPort := 0;
+  Options.DatabasePort := FConfig.DatabasePort;
+  Outcome := WaitForReadinessEx(Expected, Options, StartupTimeoutMs, PollIntervalMs, Backend);
+  if Outcome.Ready then
+  begin
+    if WriteIdentityMarker(MariaDbIdentityMarkerFile, Expected, MarkerError) then
     begin
       Result := True;
       Exit;
     end;
-    Sleep(PollIntervalMs);
-  until (GetTickCount64 - StartTick) >= StartupTimeoutMs;
-
-  ErrorMessage := Format(
-    'MariaDB did not start listening on port %d within %d seconds.',
-    [FConfig.DatabasePort, StartupTimeoutMs div 1000]);
+    ErrorMessage := 'MariaDB readiness succeeded but process identity marker could not be written: ' +
+      MarkerError;
+    Shutdown := ShutdownOwnedMariaDb(Expected);
+    if Shutdown.Success then
+    begin
+      DeleteIdentityMarker(MariaDbIdentityMarkerFile);
+      ErrorMessage := ErrorMessage + '; started process was cleaned up (' +
+        ShutdownOutcomeToText(Shutdown.Outcome) + ').';
+      Exit;
+    end;
+    ErrorMessage := ErrorMessage + '; cleanup failed: ' + RedactLifecycleDetail(Shutdown.Detail);
+    ProcessRetained := True;
+    Exit;
+  end;
+  ErrorMessage := 'MariaDB readiness failed: ' + Outcome.Reason;
+  Shutdown := ShutdownOwnedMariaDb(Expected);
+  if Shutdown.Success then
+  begin
+    DeleteIdentityMarker(MariaDbIdentityMarkerFile);
+    ErrorMessage := ErrorMessage + '; partially started process was cleaned up (' +
+      ShutdownOutcomeToText(Shutdown.Outcome) + ').';
+    Exit;
+  end;
+  ErrorMessage := ErrorMessage + '; cleanup failed: ' + RedactLifecycleDetail(Shutdown.Detail);
+  if WriteIdentityMarker(MariaDbIdentityMarkerFile, Expected, MarkerError) then
+    ProcessRetained := True
+  else
+    ErrorMessage := ErrorMessage + '; identity marker could not be preserved: ' + MarkerError;
 end;
 
 function TMariaDbManager.Start: TRuntimeActionResult;
 var
   StartResult: TProcessStartResult;
   ErrorMessage: string;
+  ProcessRetained: Boolean;
 begin
   if FConfig.MariaDbRunning and not IsRunning then
   begin
     FConfig.LastMariaDbError := 'Stale MariaDB state detected; retrying start.';
     ClearMariaDbState;
+    DeleteIdentityMarker(MariaDbIdentityMarkerFile);
   end;
 
   if IsRunning then
@@ -335,7 +461,7 @@ begin
   if StartResult.Success then
   begin
     FConfig.MariaDbPid := StartResult.ProcessId;
-    if WaitForMariaDbStartup(StartResult.ProcessId, ErrorMessage) then
+    if WaitForMariaDbStartup(StartResult.ProcessId, ErrorMessage, ProcessRetained) then
     begin
       FConfig.MariaDbRunning := True;
       FConfig.LastMariaDbError := '';
@@ -344,7 +470,14 @@ begin
     end
     else
     begin
-      FailMariaDbStart(ErrorMessage);
+      if ProcessRetained then
+      begin
+        FConfig.MariaDbPid := StartResult.ProcessId;
+        FConfig.MariaDbRunning := False;
+        FConfig.LastMariaDbError := ErrorMessage;
+      end
+      else
+        FailMariaDbStart(ErrorMessage);
       Result.Success := False;
       Result.Message := ErrorMessage;
     end;
@@ -359,39 +492,57 @@ end;
 
 function TMariaDbManager.Stop: TRuntimeActionResult;
 var
-  StartResult: TProcessStartResult;
-  State: TServiceProcessState;
+  Expected: TProcessIdentity;
+  Shutdown: TShutdownResult;
 begin
   Result.Success := True;
+  FLastShutdownOutcome := shAlreadyStopped;
   AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'mariadb-error.log'), 'Initiating MariaDB shutdown...');
-  State := TServiceProcessSupervisor.ResolveOwnedProcess(
-    FConfig.MariaDbPid,
-    MariaDbExe,
-    '');
-  if not State.Running then
+  if not ReadOwnedMariaDbIdentity(Expected) then
   begin
-    ClearMariaDbState;
-    Result.Message := 'MariaDB stopped.';
+    if (FConfig.MariaDbPid = 0) and not FileExists(MariaDbIdentityMarkerFile) then
+    begin
+      ClearMariaDbState;
+      Result.Message := 'MariaDB stopped.';
+      AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'mariadb-error.log'), Result.Message);
+      Exit;
+    end;
+    FLastShutdownOutcome := shIdentityUnverified;
+    Result.Success := False;
+    Result.Message := 'Refusing to stop MariaDB: persisted process identity could not be verified.';
+    FConfig.LastMariaDbError := Result.Message;
     AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'mariadb-error.log'), Result.Message);
     Exit;
   end;
-  if FileExists(MysqlAdminExe) then
+  Shutdown := ShutdownOwnedMariaDb(Expected);
+  FLastShutdownOutcome := Shutdown.Outcome;
+  if not Shutdown.Success then
   begin
-    StartResult := TProcessManager.StartDetached(
-      MysqlAdminExe,
-      '--port=' + FConfig.DatabasePort.ToString + ' shutdown',
-      FPaths.MariaDbBinDir);
-    if StartResult.Success then
-      TProcessManager.WaitForExit(StartResult.ProcessId, 4000);
+    Result.Success := False;
+    if Shutdown.Outcome = shAuthFailed then
+      Result.Message := 'Failed to stop MariaDB cleanly: ' + RedactLifecycleDetail(Shutdown.Detail)
+    else if Shutdown.Outcome = shForcedDenied then
+      Result.Message := 'MariaDB did not stop gracefully. Forced termination is not performed without explicit authorization.'
+    else if Shutdown.Outcome = shCredentialUnavailable then
+      Result.Message := 'Failed to stop MariaDB cleanly: ' + RedactLifecycleDetail(Shutdown.Detail)
+    else
+      Result.Message := 'Failed to stop MariaDB cleanly: ' + RedactLifecycleDetail(Shutdown.Detail);
+    FConfig.LastMariaDbError := Result.Message;
+    AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'mariadb-error.log'), Result.Message);
+    Exit;
   end;
-
-  Result.Success := TServiceProcessSupervisor.StopOwnedProcess(State);
-  if not TProcessManager.IsRunning(State.ProcessId) then
-    ClearMariaDbState;
-  if Result.Success then
-    Result.Message := 'MariaDB stopped.'
+  ClearMariaDbState;
+  DeleteIdentityMarker(MariaDbIdentityMarkerFile);
+  if not IsTcpPortAvailable(FConfig.DatabasePort) then
+  begin
+    FLastShutdownOutcome := shCleanupFailed;
+    Result.Success := False;
+    Result.Message := 'MariaDB stopped, but a listener is still held on the database port: ' +
+      DescribeTcpPortOwner(FConfig.DatabasePort);
+    FConfig.LastMariaDbError := Result.Message;
+  end
   else
-    Result.Message := 'Failed to stop MariaDB cleanly.';
+    Result.Message := 'MariaDB stopped (' + ShutdownOutcomeToText(Shutdown.Outcome) + ').';
   AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'mariadb-error.log'), Result.Message);
 end;
 
