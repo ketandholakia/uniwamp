@@ -1,9 +1,11 @@
 # BR04 Test Matrix
 
-Deterministic BR04 tests live in `src/tests/Test.UniWamp.MariaDbAuth.pas` (54 BR04 tests:
-`TMariaDbAuthTests` 3 including the 2 preserved original tests, `TBR04IdentityTests` 14,
-`TBR04ShutdownTests` 21, `TBR04ReadinessTests` 12, `TBR04GateTests` 4; registered in
-`src/tests/UniWampTests.dpr`). Combined suite: 154 tests.
+Deterministic BR04 tests live in registered units (54 BR04 tests): `Test.UniWamp.ServiceOwnership.pas`
+(`TBR04IdentityTests` 14), `Test.UniWamp.ServiceLifecycle.pas` (`TBR04ShutdownTests` 21,
+`TBR04GateTests` 4), `Test.UniWamp.ServiceReadiness.pas` (`TBR04ReadinessTests` 12),
+`Test.UniWamp.MariaDbAuth.pas` (`TMariaDbAuthTests` 3, including the 2 preserved originals),
+sharing `Test.UniWamp.BR04Support.pas`; registered in `src/tests/UniWampTests.dpr`. Combined
+suite: 154 tests.
 Status meanings: PASS = deterministic DUnitX assertion exists; PARTIAL = deterministic core
 coverage plus an open native/UI qualification item; DEFERRED = requires a qualified native
 Windows run and is recorded in `NATIVE-QUALIFICATION.md` (NQ-19 onward).
@@ -72,4 +74,4 @@ interactive VCL; E = real defect fixed in R1.
 | BR04-T56 | No callback after owner destruction | `RemoveQueuedEvents`/worker wait on destruction; NQ-23 | C | DEFERRED |
 
 Totals: **39 PASS, 11 PARTIAL, 6 DEFERRED** (56 scenarios mapped; previously 36/14/6).
-Every PARTIAL/DEFERRED scenario maps to NQ-19..NQ-23 (and NQ-24/NQ-25 additions).
+Every PARTIAL/DEFERRED scenario maps to NQ-19..NQ-23 (and the NQ-24 addition).

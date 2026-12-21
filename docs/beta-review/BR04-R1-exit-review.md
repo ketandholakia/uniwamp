@@ -3,8 +3,7 @@
 Baseline: `HEAD b057840` (`main`, `fix: protect configuration compatibility and credential
 migration recovery (BR03)`). BR04-R1 changes are uncommitted on top of that checkpoint until the
 local checkpoint commit recorded below.
-Verdict: **BR04-R1 SOURCE ACCEPTED — NATIVE QUALIFICATION DEFERRED** (one test-organization
-follow-up is blocked by workspace policy, see Open items).
+Verdict: **BR04-R1 SOURCE ACCEPTED — NATIVE QUALIFICATION DEFERRED**.
 
 ## Verification on final source (2026-12-21)
 
@@ -37,7 +36,7 @@ All 20 previously incomplete scenarios (14 PARTIAL, 6 DEFERRED) were classified:
 
 Updated totals: **39 PASS, 11 PARTIAL, 6 DEFERRED** (56 scenarios mapped). Every PARTIAL or
 DEFERRED row carries its NQ ID; NQ-01..NQ-23 are preserved and NQ-19..NQ-23 were revised with
-the R1 native checks; NQ-24..NQ-25 were added.
+the R1 native checks; NQ-24 was added.
 
 ## Defects found and fixed
 
@@ -80,19 +79,26 @@ the R1 native checks; NQ-24..NQ-25 were added.
 
 ## Open items
 
-- **Task 6 (dedicated test units) blocked**: the workspace guard rejects creating new test
-  files, so the BR04 tests could not be extracted into `Test.UniWamp.ServiceLifecycle.pas`,
-  `Test.UniWamp.ServiceOwnership.pas` and `Test.UniWamp.ServiceReadiness.pas`. They remain
-  consolidated in the existing `src/tests/Test.UniWamp.MariaDbAuth.pas` (54 tests: 3
-  `TMariaDbAuthTests`, including the preserved 2 original tests, plus
-  `TBR04IdentityTests` 14, `TBR04ShutdownTests` 21, `TBR04ReadinessTests` 12,
-  `TBR04GateTests` 4). Extraction can be done in a follow-up once new test files are approved.
-- Native qualification remains open and release-blocking: NQ-19..NQ-25 (including NQ-01..NQ-18
+- **Task 6 (dedicated test units) completed**: the BR04 tests are split into registered units
+  with assertions preserved — `src/tests/Test.UniWamp.ServiceOwnership.pas` (14,
+  `TBR04IdentityTests`), `src/tests/Test.UniWamp.ServiceLifecycle.pas` (25:
+  `TBR04ShutdownTests` 21, `TBR04GateTests` 4),
+  `src/tests/Test.UniWamp.ServiceReadiness.pas` (12, `TBR04ReadinessTests`), shared helpers in
+  `src/tests/Test.UniWamp.BR04Support.pas`, and `src/tests/Test.UniWamp.MariaDbAuth.pas` keeps
+  `TMariaDbAuthTests` (3, including the 2 preserved originals) — 54 BR04 tests, 154 combined.
+- Native qualification remains open and release-blocking: NQ-19..NQ-24 (including NQ-01..NQ-18
   from earlier reviews, unchanged).
 - Distribution manifest is unchanged; no installer/redist files were modified.
 
 ## Local checkpoint
 
 Local commit created on `main` after verification and documentation updates (not pushed):
-message `BR04-R1: finalize lifecycle ownership, credentials and checkpoint`. File manifest of
-the checkpoint is in the commit; untracked workspace files unrelated to BR04 were not staged.
+message `BR04-R1: finalize lifecycle ownership, credentials and checkpoint` (`d90f602`),
+followed by a second local commit for the Task 6 test-unit extraction. File manifests are in
+the commits; untracked workspace files unrelated to BR04 were not staged.
+
+## Task 6 verification (after the test-unit split)
+
+On the split test units: `build.bat` 0 errors; `test.bat` 154 found, 154 passed, 0 failed,
+0 errored; `UniWampTests.exe` repeated 5 times at 154/154; harness builds and smoke unchanged;
+`git diff --check` exit 0.

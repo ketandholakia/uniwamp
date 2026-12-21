@@ -109,9 +109,10 @@ Status: BR04-R1 source accepted, native qualification deferred. Details: `BR04.m
 | BR04/09 | Implemented — BR04-R1 source accepted; 54 BR04 tests pass locally (154/154 combined); native deferred (NQ-19, NQ-20) | Apache stop no longer runs `taskkill` on a stored PID or port owner. Ownership uses full process identity bound to installation root and role; identity is re-verified before waiting and before forced termination; foreign listeners/processes are left untouched; forced termination is reachable only for Apache after graceful helper failure. R1: marker-write failure after readiness cleans up the started process (or retains the PID); stale-marker stop refusal; accurate busy-port messages; PID-only backend termination removed. |
 | BR04/10 | Implemented — BR04-R1 source accepted; 54 BR04 tests pass locally (154/154 combined); native deferred (NQ-21) | MariaDB stop uses a protected temporary `--defaults-extra-file` with the stored credential and `--user=root`, runs authenticated `mysqladmin shutdown` first, checks helper/server results, classifies auth failure, removes the option file only after helper exit (centralized finalizer; retained path reported; 24h stale sweep), keeps secrets out of arguments/diagnostics, and never permits forced termination. R1 fixed the missing `--user=root` argument. |
 
-Coverage: 54 BR04 DUnitX tests in registered `src/tests/Test.UniWamp.MariaDbAuth.pas`
-(38 BR04 + 16 BR04-R1 additions; combined 154/154 passed on final closure tree, 5 repeated runs).
-BR04-T01..T56: 39 PASS, 11 PARTIAL, 6 DEFERRED; open native qualification items are
-NQ-19..NQ-25 (NQ-01..NQ-18 preserved). The BR04-R1 dedicated-unit extraction (Task 6) is blocked
-by workspace policy on new test files and remains an open follow-up. Schema version unchanged
-(3); distribution manifest unchanged.
+Coverage: 54 BR04 DUnitX tests (38 BR04 + 16 BR04-R1 additions; combined 154/154 passed on the
+final closure tree, 5 repeated runs) in registered units: `Test.UniWamp.ServiceOwnership.pas`
+(14), `Test.UniWamp.ServiceLifecycle.pas` (25), `Test.UniWamp.ServiceReadiness.pas` (12),
+shared `Test.UniWamp.BR04Support.pas`, and `Test.UniWamp.MariaDbAuth.pas` (3 preserved
+`TMariaDbAuthTests`). BR04-T01..T56: 39 PASS, 11 PARTIAL, 6 DEFERRED; open native
+qualification items are NQ-19..NQ-24 (NQ-01..NQ-18 preserved). Schema version unchanged (3);
+distribution manifest unchanged.

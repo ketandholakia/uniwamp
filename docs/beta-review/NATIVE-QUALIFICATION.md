@@ -256,11 +256,6 @@ exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behav
   untouched under repeated verification/termination races.
   - Reason for deferral: one deterministic own-child positive/negative case runs in DUnitX;
     multi-process race stress requires native execution.
-- **NQ-25 — BR04-R1 dedicated BR04 test-unit extraction.** Extract the BR04 tests from
-  `Test.UniWamp.MariaDbAuth.pas` into `Test.UniWamp.ServiceLifecycle.pas`,
-  `Test.UniWamp.ServiceOwnership.pas` and `Test.UniWamp.ServiceReadiness.pas` once adding new
-  test files is approved; assertions must be preserved.
-  - Reason for deferral: the workspace guard rejects creating new test files (Task 6 blocked).
 - **NQ-23 — UI lifecycle and callback lifetime.** On a desktop session verify duplicate
   start/stop clicks are rejected, Start All orders MariaDB before Apache, Stop All orders Apache
   before MariaDB, application close during an active operation waits/refuses cleanly without
