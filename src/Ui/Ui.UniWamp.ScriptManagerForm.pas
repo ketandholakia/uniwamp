@@ -25,7 +25,8 @@ uses
   Vcl.Grids,
   Vcl.ComCtrls,
   Vcl.StdCtrls,
-  Core.UniWamp.ProcessManager;
+  Core.UniWamp.ProcessManager,
+  Core.UniWamp.ScriptSecurity;
 
 const
   WM_INIT_SCRIPT_MANAGER = WM_APP + 201;
@@ -58,6 +59,7 @@ type
     FPendingCompletionMessage: string;
     FPendingCompletionOutput: string;
     FPendingCompletionSuccess: Boolean;
+    FAdminHandoff: TAdminCredentialHandoff;
     FKeepInstallOutput: Boolean;
     FProgressBar: TProgressBar;
     FCreateDatabaseCheck: TCheckBox;
@@ -70,10 +72,20 @@ type
     FInteractiveLabel: TLabel;
     FInteractiveEdit: TEdit;
     FInteractiveSendButton: TButton;
+    FAdminPanel: TPanel;
+    FAdminCaptionLabel: TLabel;
+    FAdminSecretEdit: TEdit;
+    FAdminRevealButton: TButton;
+    FAdminCopyButton: TButton;
+    FAdminRevealed: Boolean;
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
     procedure Populate;
     procedure BindControls;
     procedure BuildInteractiveControls;
+    procedure BuildAdminCredentialControls;
+    procedure UpdateAdminCredentialControls;
+    procedure AdminRevealClick(Sender: TObject);
+    procedure AdminCopyClick(Sender: TObject);
     procedure PopulateCategoryFilter;
     procedure PopulateGrid;
     procedure SetGridHeader;
@@ -137,6 +149,7 @@ uses
   System.IOUtils,
   System.StrUtils,
   System.UITypes,
+  Vcl.Clipbrd,
   Vcl.Dialogs;
 
 const
@@ -271,6 +284,123 @@ begin
   FInteractiveSendButton.Anchors := [akTop, akRight];
   FInteractiveSendButton.Caption := 'Send';
   FInteractiveSendButton.OnClick := InteractiveSendClick;
+
+  BuildAdminCredentialControls;
+end;
+
+procedure TScriptManagerForm.BuildAdminCredentialControls;
+begin
+  if Assigned(FAdminPanel) then
+    Exit;
+
+  FAdminPanel := TPanel.Create(Self);
+  FAdminPanel.Parent := FOutputPanel;
+  FAdminPanel.Align := alBottom;
+  FAdminPanel.Height := 72;
+  FAdminPanel.BevelOuter := bvNone;
+  FAdminPanel.Color := clWhite;
+  FAdminPanel.ParentBackground := False;
+  FAdminPanel.Visible := False;
+
+  FAdminCaptionLabel := TLabel.Create(FAdminPanel);
+  FAdminCaptionLabel.Parent := FAdminPanel;
+  FAdminCaptionLabel.Left := 8;
+  FAdminCaptionLabel.Top := 4;
+  FAdminCaptionLabel.Width := 840;
+  FAdminCaptionLabel.Anchors := [akLeft, akTop, akRight];
+  FAdminCaptionLabel.Caption :=
+    'Administrator credential is masked. Save it before closing this window: it is not stored and cannot be recovered afterwards.';
+  FAdminCaptionLabel.Font.Style := [fsBold];
+  FAdminCaptionLabel.ParentFont := False;
+
+  FAdminSecretEdit := TEdit.Create(FAdminPanel);
+  FAdminSecretEdit.Parent := FAdminPanel;
+  FAdminSecretEdit.Left := 8;
+  FAdminSecretEdit.Top := 30;
+  FAdminSecretEdit.Width := 592;
+  FAdminSecretEdit.Height := 23;
+  FAdminSecretEdit.Anchors := [akLeft, akTop, akRight];
+  FAdminSecretEdit.ReadOnly := True;
+  FAdminSecretEdit.Text := '';
+
+  FAdminRevealButton := TButton.Create(FAdminPanel);
+  FAdminRevealButton.Parent := FAdminPanel;
+  FAdminRevealButton.Left := 608;
+  FAdminRevealButton.Top := 28;
+  FAdminRevealButton.Width := 95;
+  FAdminRevealButton.Height := 27;
+  FAdminRevealButton.Anchors := [akTop, akRight];
+  FAdminRevealButton.Caption := 'Reveal';
+  FAdminRevealButton.OnClick := AdminRevealClick;
+
+  FAdminCopyButton := TButton.Create(FAdminPanel);
+  FAdminCopyButton.Parent := FAdminPanel;
+  FAdminCopyButton.Left := 712;
+  FAdminCopyButton.Top := 28;
+  FAdminCopyButton.Width := 95;
+  FAdminCopyButton.Height := 27;
+  FAdminCopyButton.Anchors := [akTop, akRight];
+  FAdminCopyButton.Caption := 'Copy';
+  FAdminCopyButton.OnClick := AdminCopyClick;
+end;
+
+procedure TScriptManagerForm.UpdateAdminCredentialControls;
+begin
+  if not Assigned(FAdminPanel) then
+    Exit;
+  FAdminRevealed := False;
+  if Assigned(FAdminHandoff) and FAdminHandoff.IsSet then
+  begin
+    FAdminHandoff.Hide;
+    if Assigned(FAdminSecretEdit) then
+      FAdminSecretEdit.Text := FAdminHandoff.MaskedText;
+    if Assigned(FAdminRevealButton) then
+      FAdminRevealButton.Caption := 'Reveal';
+    FAdminPanel.Visible := True;
+  end
+  else
+  begin
+    if Assigned(FAdminSecretEdit) then
+      FAdminSecretEdit.Text := '';
+    FAdminPanel.Visible := False;
+  end;
+end;
+
+procedure TScriptManagerForm.AdminRevealClick(Sender: TObject);
+var
+  Value: string;
+begin
+  if not Assigned(FAdminHandoff) or not Assigned(FAdminSecretEdit) then
+    Exit;
+  if FAdminRevealed then
+  begin
+    FAdminRevealed := False;
+    FAdminHandoff.Hide;
+    FAdminSecretEdit.Text := FAdminHandoff.MaskedText;
+    if Assigned(FAdminRevealButton) then
+      FAdminRevealButton.Caption := 'Reveal';
+    Exit;
+  end;
+  if FAdminHandoff.Reveal(Value) then
+  begin
+    FAdminRevealed := True;
+    FAdminSecretEdit.Text := Value;
+    if Assigned(FAdminRevealButton) then
+      FAdminRevealButton.Caption := 'Hide';
+  end;
+end;
+
+procedure TScriptManagerForm.AdminCopyClick(Sender: TObject);
+var
+  Value: string;
+begin
+  if not Assigned(FAdminHandoff) then
+    Exit;
+  if FAdminHandoff.Reveal(Value) then
+  begin
+    Clipboard.AsText := Value;
+    UpdateAdminCredentialControls;
+  end;
 end;
 
 procedure TScriptManagerForm.WmInitScriptManager(var Message: TMessage);
@@ -285,6 +415,13 @@ destructor TScriptManagerForm.Destroy;
 begin
   TThread.RemoveQueuedEvents(FUiUpdateQueueThread);
   FUiUpdateQueueThread.Free;
+  if Assigned(FAdminSecretEdit) then
+    FAdminSecretEdit.Text := '';
+  if Assigned(FAdminHandoff) then
+  begin
+    FAdminHandoff.Clear;
+    FAdminHandoff.Free;
+  end;
   FCatalog.Free;
   inherited;
 end;
@@ -798,6 +935,7 @@ procedure TScriptManagerForm.SyncInstallFinished;
 begin
   try
     SetInteractiveSession(nil);
+    UpdateAdminCredentialControls;
     if FPendingCompletionSuccess then
       FStatusLabel.Caption := FPendingCompletionMessage
     else
@@ -1041,6 +1179,15 @@ begin
                   end);
               end,
               CreateDatabase);
+            if ExecutionResult.Success then
+            begin
+              if Assigned(FAdminHandoff) then
+              begin
+                FAdminHandoff.Clear;
+                FAdminHandoff.Free;
+              end;
+              FAdminHandoff := Engine.TakeAdminCredential;
+            end;
           finally
             Engine.Free;
           end;
@@ -1108,6 +1255,9 @@ begin
                     [ProjectName, ReloadConfig.HttpPort, Item.AdminPath]));
                 if CreateDatabase and (Trim(Item.PostInstallNotes) <> '') then
                   AppendOutput(Item.PostInstallNotes);
+                if Assigned(FAdminHandoff) and FAdminHandoff.IsSet then
+                  AppendOutput('Administrator credential is masked in the credential field below. ' +
+                    'Reveal it explicitly to save it before closing this window; it is not stored and cannot be recovered afterwards.');
                 FPendingCompletionMessage := ExecutionResult.Message;
                 FPendingCompletionSuccess := True;
                 InstallSucceeded := True;

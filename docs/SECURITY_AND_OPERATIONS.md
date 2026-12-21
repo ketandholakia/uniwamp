@@ -1,5 +1,15 @@
 # Security and Operations Checklist
 
+> **BR06 (source accepted — native qualification deferred):** Generated passwords are no longer
+> passed as script arguments; diagnostics and script output are centrally redacted; the script
+> manager shows a masked administrator credential with explicit Reveal/Hide and Copy actions;
+> project backups exclude sensitive files by default (`.env`, `wp-config.php`, keys, SQL dumps,
+> auth tokens, SSH credentials), require explicit opt-in for private keys or configuration
+> secrets with an unencrypted-content warning, record the choices in manifest version 2 and
+> report intentionally omitted sensitive files on restore. Akaunting and OpenCart automatic
+> installs are disabled because their installers accept credentials only as arguments. See
+> `docs/beta-review/BR06-credential-flow.md` and `docs/beta-review/BR06-backup-confidentiality.md`.
+
 ## Trust boundaries
 
 - UniWamp manages local executables and user-selected folders.

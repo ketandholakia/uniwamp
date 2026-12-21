@@ -44,6 +44,7 @@ uses
   Core.UniWamp.PortUtils,
   Core.UniWamp.VHostManager,
   Core.UniWamp.ProjectBackupService,
+  Core.UniWamp.BackupPolicy,
   Core.UniWamp.DatabaseBackupService,
   Core.UniWamp.FreeFileSyncService,
   Core.UniWamp.SyncTypes,
@@ -5718,9 +5719,99 @@ begin
   AppendStatus('VHost terminal: ' + ResultInfo.Message);
 end;
 
+type
+  TProjectBackupOptionsDialog = class
+  private
+    FKeysCheck: TCheckBox;
+    FConfigCheck: TCheckBox;
+    FWarningLabel: TLabel;
+    procedure RefreshWarning(Sender: TObject);
+  public
+    function Execute(OwnerForm: TCustomForm; out Options: TBackupOptions): Boolean;
+  end;
+
+procedure TProjectBackupOptionsDialog.RefreshWarning(Sender: TObject);
+var
+  TempOptions: TBackupOptions;
+begin
+  TempOptions := DefaultBackupOptions;
+  TempOptions.IncludePrivateKeys := FKeysCheck.Checked;
+  TempOptions.IncludeProjectConfigSecrets := FConfigCheck.Checked;
+  FWarningLabel.Caption := BackupSensitiveContentWarning(TempOptions);
+end;
+
+function TProjectBackupOptionsDialog.Execute(OwnerForm: TCustomForm;
+  out Options: TBackupOptions): Boolean;
+var
+  Dialog: TForm;
+  IntroLabel: TLabel;
+  OkButton: TButton;
+  CancelButton: TButton;
+begin
+  Options := DefaultBackupOptions;
+  Result := False;
+  Dialog := TForm.CreateNew(OwnerForm);
+  try
+    Dialog.Caption := 'Project backup options';
+    Dialog.BorderStyle := bsDialog;
+    Dialog.Position := poOwnerFormCenter;
+    Dialog.ClientWidth := 480;
+    Dialog.ClientHeight := 236;
+
+    IntroLabel := TLabel.Create(Dialog);
+    IntroLabel.Parent := Dialog;
+    IntroLabel.SetBounds(16, 14, 448, 36);
+    IntroLabel.WordWrap := True;
+    IntroLabel.Caption := 'Sensitive files are excluded by default. Choose explicitly what this backup includes:';
+
+    FKeysCheck := TCheckBox.Create(Dialog);
+    FKeysCheck.Parent := Dialog;
+    FKeysCheck.SetBounds(16, 58, 448, 22);
+    FKeysCheck.Caption := 'Include private keys (SSL key files)';
+    FKeysCheck.Checked := False;
+    FKeysCheck.OnClick := RefreshWarning;
+
+    FConfigCheck := TCheckBox.Create(Dialog);
+    FConfigCheck.Parent := Dialog;
+    FConfigCheck.SetBounds(16, 86, 448, 22);
+    FConfigCheck.Caption := 'Include sensitive project configuration credentials';
+    FConfigCheck.Checked := False;
+    FConfigCheck.OnClick := RefreshWarning;
+
+    FWarningLabel := TLabel.Create(Dialog);
+    FWarningLabel.Parent := Dialog;
+    FWarningLabel.SetBounds(16, 118, 448, 52);
+    FWarningLabel.WordWrap := True;
+    FWarningLabel.Caption := BackupSensitiveContentWarning(Options);
+
+    OkButton := TButton.Create(Dialog);
+    OkButton.Parent := Dialog;
+    OkButton.SetBounds(292, 190, 84, 28);
+    OkButton.Caption := 'Back up';
+    OkButton.ModalResult := mrOk;
+
+    CancelButton := TButton.Create(Dialog);
+    CancelButton.Parent := Dialog;
+    CancelButton.SetBounds(384, 190, 80, 28);
+    CancelButton.Caption := 'Cancel';
+    CancelButton.ModalResult := mrCancel;
+
+    Result := Dialog.ShowModal = mrOk;
+    if Result then
+    begin
+      Options.IncludePrivateKeys := FKeysCheck.Checked;
+      Options.IncludeProjectConfigSecrets := FConfigCheck.Checked;
+    end;
+  finally
+    Dialog.Free;
+  end;
+end;
+
 procedure TMainForm.BackupProjectClick(Sender: TObject);
 var
   ServerName: string;
+  Options: TBackupOptions;
+  OptionsDialog: TProjectBackupOptionsDialog;
 begin
   if FIsBusy then
     Exit;
@@ -5728,6 +5819,14 @@ begin
   ServerName := SelectedVHostServerName;
   if ServerName = '' then
     Exit;
+
+  OptionsDialog := TProjectBackupOptionsDialog.Create;
+  try
+    if not OptionsDialog.Execute(Self, Options) then
+      Exit;
+  finally
+    OptionsDialog.Free;
+  end;
 
   ShowBusyState('Backing up project, please wait...');
 
@@ -5739,7 +5838,7 @@ begin
       BackupService: IProjectBackupService;
     begin
       BackupService := TServiceLocator.Instance.GetService<IProjectBackupService>;
-      ResultInfo := BackupService.BackupProject(ServerName, BackupDirectory);
+      ResultInfo := BackupService.BackupProjectWithOptions(ServerName, Options, BackupDirectory);
 
       QueueUiUpdate(
         procedure

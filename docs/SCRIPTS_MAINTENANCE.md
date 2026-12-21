@@ -166,3 +166,20 @@ Before shipping a catalog update:
 - Composer-based bootstrap scripts intentionally resolve the package version through the catalog metadata.
 - WordPress and similar entries may depend on a selected local PHP runtime being present in `runtime/php`.
 - Successful installs automatically register a matching vHost in UniWamp using the chosen project name.
+
+## Credential Safety Rules (BR06)
+
+- Never put `${dbPassword}`, `${adminPassword}`, `${rootPassword}`, `${password}`, `${pass64}`,
+  `${secret}`, `${token}` or `${apikey}` in a `run` step's `arguments`. Preflight and execution
+  refuse such steps.
+- If a tool supports prompting on standard input, omit the password option and add
+  `"credentialPrompt": "dbpass"` (or `"adminpass"`) to the step; the engine sends the generated
+  value over stdin. Only `dbpass` and `adminpass` are supported.
+- If an installer only accepts passwords as command-line arguments, remove the automatic step
+  and mark the catalog item `"disabled": true` with a `"disabledReason"` explaining how to
+  finish installation manually (see Akaunting and OpenCart).
+- Arguments are split into tokens and each expanded token is quoted individually; avoid writing
+  shell metacharacters or relying on unquoted multi-word values.
+- Step output, captured output and exception messages are redacted centrally
+  (`Core.UniWamp.ScriptSecurity`); generated secrets registered in `TSecretRegistry` are
+  replaced wherever they appear.

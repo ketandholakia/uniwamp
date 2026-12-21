@@ -7,6 +7,7 @@ uses
   Core.UniWamp.Paths,
   Core.UniWamp.Config,
   Core.UniWamp.BackupTypes,
+  Core.UniWamp.BackupPolicy,
   Core.UniWamp.Types,
   Core.UniWamp.Interfaces;
 
@@ -19,19 +20,23 @@ type
     function IsPathUnderRoot(const CandidatePath, RootPath: string): Boolean;
     function BuildBackupSlug(const Value: string): string;
     function ComputeFileSha256Hex(const FileName: string): string;
-    procedure AddDirectoryToZip(const ZipFileName, SourceDir: string);
+    function AddDirectoryToZip(const ZipFileName, SourceDir: string;
+      const Options: TBackupOptions): Integer;
     function ResolveRestoreDocumentRoot(const PathValue: string; out ResolvedPath, ErrorMessage: string): Boolean;
     function ReadProjectBackupManifest(const ManifestFileName: string; out Manifest: TProjectBackupManifest;
       out ErrorMessage: string): Boolean;
     function RestoreSslFilesIfPresent(const BackupDir: string; const ServerName, CertFileName, KeyFileName: string;
       out ErrorMessage: string): Boolean;
     function WriteProjectBackupManifest(const BackupDir: string; const Entry: TVHostEntry;
-      const ArchiveFileName, ArchiveSha256, MetadataFileName: string): Boolean;
+      const ArchiveFileName, ArchiveSha256, MetadataFileName: string;
+      ExcludedSensitiveCount: Integer; const Options: TBackupOptions): Boolean;
   public
     constructor Create(const Paths: TAppPaths; Config: TUniWampConfig);
     function ValidateRestoreManifest(const ManifestFileName: string; out Manifest: TProjectBackupManifest;
       out ErrorMessage: string): Boolean;
     function BackupProject(const ServerName: string; out BackupDirectory: string): TRuntimeActionResult;
+    function BackupProjectWithOptions(const ServerName: string; const Options: TBackupOptions;
+      out BackupDirectory: string): TRuntimeActionResult;
     function RestoreProject(const ManifestFileName, TargetServerName, TargetDocumentRoot,
       TargetServerAliases: string; TargetEnableSsl: Boolean; out RestoredServerName: string): TRuntimeActionResult;
   end;
@@ -179,13 +184,15 @@ begin
   end;
 end;
 
-procedure TProjectBackupService.AddDirectoryToZip(const ZipFileName, SourceDir: string);
+function TProjectBackupService.AddDirectoryToZip(const ZipFileName, SourceDir: string;
+  const Options: TBackupOptions): Integer;
 var
   Zip: TZipFile;
   Files: TArray<string>;
   FileName: string;
   RelativeName: string;
 begin
+  Result := 0;
   Zip := TZipFile.Create;
   try
     Zip.Open(ZipFileName, zmWrite);
@@ -193,6 +200,11 @@ begin
     for FileName in Files do
     begin
       RelativeName := FileName.Substring(Length(IncludeTrailingPathDelimiter(SourceDir)));
+      if not BackupPathIncludedWithOptions(RelativeName, Options) then
+      begin
+        Inc(Result);
+        Continue;
+      end;
       Zip.Add(FileName, RelativeName);
     end;
   finally
@@ -201,7 +213,8 @@ begin
 end;
 
 function TProjectBackupService.WriteProjectBackupManifest(const BackupDir: string; const Entry: TVHostEntry;
-  const ArchiveFileName, ArchiveSha256, MetadataFileName: string): Boolean;
+  const ArchiveFileName, ArchiveSha256, MetadataFileName: string;
+  ExcludedSensitiveCount: Integer; const Options: TBackupOptions): Boolean;
 var
   Manifest: TProjectBackupManifest;
   RootRelativeDocumentRoot: string;
@@ -212,6 +225,7 @@ begin
   if IsPathUnderRoot(Entry.DocumentRoot, FPaths.AppRoot) then
     RootRelativeDocumentRoot := ExtractRelativePath(IncludeTrailingPathDelimiter(FPaths.AppRoot), Entry.DocumentRoot);
 
+  Manifest.ManifestVersion := BackupManifestVersion;
   Manifest.BackupKind := BackupKindName(bkProject);
   Manifest.CreatedAtUtc := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss"Z"', TTimeZone.Local.ToUniversalTime(Now));
   Manifest.UniWampVersion := '1';
@@ -220,10 +234,20 @@ begin
   Manifest.DocumentRoot := RootRelativeDocumentRoot;
   Manifest.EnableSsl := Entry.EnableSsl;
   Manifest.SslCertFile := ExtractFileName(Entry.SslCertFile);
-  Manifest.SslKeyFile := ExtractFileName(Entry.SslKeyFile);
+  if Options.IncludePrivateKeys then
+    Manifest.SslKeyFile := ExtractFileName(Entry.SslKeyFile)
+  else
+    Manifest.SslKeyFile := '';
   Manifest.ProjectArchiveFile := ArchiveFileName;
   Manifest.ProjectArchiveSha256 := ArchiveSha256;
   Manifest.MetadataFileName := MetadataFileName;
+  Manifest.IncludedCategories := BackupIncludedCategoriesTextFor(Options);
+  Manifest.ExcludedCategories := BackupExcludedCategoriesTextFor(Options);
+  Manifest.PrivateKeyIncluded := Options.IncludePrivateKeys;
+  Manifest.SensitiveContentIncluded := BackupSensitiveContentIncluded(Options);
+  Manifest.SensitiveContentWarning := BackupSensitiveContentWarning(Options);
+  Manifest.RestoreRequirements := BackupRestoreRequirementsText(Options);
+  Manifest.ExcludedSensitiveFileCount := ExcludedSensitiveCount;
 
   ManifestJson := ProjectBackupManifestToJson(Manifest);
   try
@@ -277,6 +301,7 @@ var
 begin
   Result := False;
   ErrorMessage := '';
+  Manifest.ManifestVersion := 1;
   Manifest.BackupKind := '';
   Manifest.CreatedAtUtc := '';
   Manifest.UniWampVersion := '';
@@ -289,6 +314,13 @@ begin
   Manifest.ProjectArchiveFile := '';
   Manifest.ProjectArchiveSha256 := '';
   Manifest.MetadataFileName := '';
+  Manifest.IncludedCategories := '';
+  Manifest.ExcludedCategories := '';
+  Manifest.PrivateKeyIncluded := True;
+  Manifest.SensitiveContentIncluded := False;
+  Manifest.SensitiveContentWarning := '';
+  Manifest.RestoreRequirements := '';
+  Manifest.ExcludedSensitiveFileCount := 0;
 
   if not FileExists(ManifestFileName) then
   begin
@@ -304,6 +336,7 @@ begin
       Exit;
     end;
     JsonObject := TJSONObject(JsonValue);
+    Manifest.ManifestVersion := JsonObject.GetValue<Integer>('manifestVersion', 1);
     Manifest.BackupKind := JsonObject.GetValue<string>('backupKind', '');
     Manifest.CreatedAtUtc := JsonObject.GetValue<string>('createdAtUtc', '');
     Manifest.UniWampVersion := JsonObject.GetValue<string>('uniwampVersion', '');
@@ -316,10 +349,23 @@ begin
     Manifest.ProjectArchiveFile := JsonObject.GetValue<string>('projectArchiveFile', '');
     Manifest.ProjectArchiveSha256 := JsonObject.GetValue<string>('projectArchiveSha256', '');
     Manifest.MetadataFileName := JsonObject.GetValue<string>('metadataFileName', '');
+    Manifest.IncludedCategories := JsonObject.GetValue<string>('includedCategories', BackupIncludedCategoriesText);
+    Manifest.ExcludedCategories := JsonObject.GetValue<string>('excludedCategories', BackupExcludedCategoriesText);
+    Manifest.PrivateKeyIncluded := JsonObject.GetValue<Boolean>('privateKeyIncluded', True);
+    Manifest.SensitiveContentIncluded := JsonObject.GetValue<Boolean>('sensitiveContentIncluded', False);
+    Manifest.SensitiveContentWarning := JsonObject.GetValue<string>('sensitiveContentWarning', '');
+    Manifest.RestoreRequirements := JsonObject.GetValue<string>('restoreRequirements', '');
+    Manifest.ExcludedSensitiveFileCount := JsonObject.GetValue<Integer>('excludedSensitiveFileCount', 0);
 
     if not SameText(Manifest.BackupKind, BackupKindName(bkProject)) then
     begin
       ErrorMessage := 'Backup manifest is not a project backup.';
+      Exit;
+    end;
+    if (Manifest.ManifestVersion < 1) or (Manifest.ManifestVersion > BackupManifestVersion) then
+    begin
+      ErrorMessage := 'Unsupported project backup manifest version: ' +
+        IntToStr(Manifest.ManifestVersion) + '.';
       Exit;
     end;
     if Trim(Manifest.ServerName) = '' then
@@ -426,6 +472,12 @@ begin
 end;
 
 function TProjectBackupService.BackupProject(const ServerName: string; out BackupDirectory: string): TRuntimeActionResult;
+begin
+  Result := BackupProjectWithOptions(ServerName, DefaultBackupOptions, BackupDirectory);
+end;
+
+function TProjectBackupService.BackupProjectWithOptions(const ServerName: string;
+  const Options: TBackupOptions; out BackupDirectory: string): TRuntimeActionResult;
 var
   Entry: TVHostEntry;
   BackupName: string;
@@ -435,6 +487,7 @@ var
   MetadataFileName: string;
   SourceCertPath: string;
   SourceKeyPath: string;
+  ExcludedSensitiveCount: Integer;
 begin
   Result.Success := False;
   Result.Message := '';
@@ -467,7 +520,7 @@ begin
   MetadataFileName := 'backup.json';
 
   try
-    AddDirectoryToZip(ArchivePath, Entry.DocumentRoot);
+    ExcludedSensitiveCount := AddDirectoryToZip(ArchivePath, Entry.DocumentRoot, Options);
     ArchiveSha256 := ComputeFileSha256Hex(ArchivePath);
 
     if Entry.EnableSsl then
@@ -476,11 +529,12 @@ begin
       SourceKeyPath := Entry.SslKeyFile;
       if FileExists(SourceCertPath) then
         TFile.Copy(SourceCertPath, TPath.Combine(BackupDirectory, ExtractFileName(SourceCertPath)), True);
-      if FileExists(SourceKeyPath) then
+      if Options.IncludePrivateKeys and FileExists(SourceKeyPath) then
         TFile.Copy(SourceKeyPath, TPath.Combine(BackupDirectory, ExtractFileName(SourceKeyPath)), True);
     end;
 
-    if not WriteProjectBackupManifest(BackupDirectory, Entry, ArchiveFileName, ArchiveSha256, MetadataFileName) then
+    if not WriteProjectBackupManifest(BackupDirectory, Entry, ArchiveFileName, ArchiveSha256,
+      MetadataFileName, ExcludedSensitiveCount, Options) then
     begin
       Result.Message := 'Project backup manifest could not be written.';
       Exit;
@@ -495,6 +549,8 @@ begin
 
   Result.Success := True;
   Result.Message := 'Project backup created: ' + BackupDirectory;
+  if BackupSensitiveContentIncluded(Options) then
+    Result.Message := Result.Message + '. ' + BackupSensitiveContentWarning(Options);
 end;
 
 function TProjectBackupService.RestoreProject(const ManifestFileName, TargetServerName,
@@ -648,7 +704,14 @@ begin
   end;
 
   RestoredServerName := NormalizedServerName;
-  Result.Message := 'Project restored: ' + NormalizedServerName;
+  Result.Message := 'Project restored: ' + NormalizedServerName + '.';
+  if Trim(Manifest.ExcludedCategories) <> '' then
+    Result.Message := Result.Message + ' Intentionally omitted sensitive content (not restored): ' +
+      Manifest.ExcludedCategories + '.';
+  if Trim(Manifest.RestoreRequirements) <> '' then
+    Result.Message := Result.Message + ' ' + Manifest.RestoreRequirements;
+  if Manifest.SensitiveContentIncluded and (Trim(Manifest.SensitiveContentWarning) <> '') then
+    Result.Message := Result.Message + ' ' + Manifest.SensitiveContentWarning;
 end;
 
 end.

@@ -4,7 +4,8 @@ interface
 
 uses
   System.SysUtils,
-  Core.UniWamp.Types;
+  Core.UniWamp.Types,
+  Core.UniWamp.BackupPolicy;
 
 type
   IVHostManager = interface
@@ -22,6 +23,8 @@ type
   IProjectBackupService = interface
     ['{F7B1A25C-49CB-4F54-92A7-7D5A1B8A2F11}']
     function BackupProject(const ServerName: string; out BackupDirectory: string): TRuntimeActionResult;
+    function BackupProjectWithOptions(const ServerName: string; const Options: TBackupOptions;
+      out BackupDirectory: string): TRuntimeActionResult;
     function RestoreProject(const ManifestFileName, TargetServerName, TargetDocumentRoot,
       TargetServerAliases: string; TargetEnableSsl: Boolean; out RestoredServerName: string): TRuntimeActionResult;
   end;

@@ -148,6 +148,7 @@ begin
       RegisterSelfTestFixture
     else
     begin
+      TDUnitX.CheckCommandLine;
       BaseDir := TPath.Combine(TPath.GetTempPath, 'uw');
       Isolation := TTestIsolation.Create('DU', BaseDir);
       Isolation.ApplyTempOverride;

@@ -304,3 +304,33 @@ exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behav
   the protected MariaDB credential write creates no unencrypted backup copy.
   - Reason for deferral: deterministic collaborators emulate replacement semantics, but real
     Windows security descriptors cannot be qualified in this environment.
+- **NQ-31 — BR06 WordPress/WooCommerce stdin credential delivery.** On a normal Windows host
+  run the WordPress and WooCommerce recipes end to end and confirm `wp config create
+  --prompt=dbpass` accepts the password over stdin, no password appears in the process command
+  line or streamed output, and the database connection check passes.
+  - Reason for deferral: WP-CLI prompt behaviour and live install output were not exercised
+    natively; DUnitX fixtures cover credential policy and prompt-channel validation only.
+- **NQ-32 — BR06 live output redaction and stream boundary.** Confirm on a native host that
+  real `wp`/`php`/`git` output containing credentials is redacted in the Script Manager output
+  and log files, including secrets split across output chunks.
+  - Reason for deferral: pure redactor/streaming fixtures pass, but no live child process run
+    was executed.
+- **NQ-33 — BR06 administrator credential reveal UI.** Confirm on a native desktop host that the
+  credential panel starts masked, Reveal requires a click, Hide re-masks, Copy requires a click
+  and does not populate the clipboard automatically, the value clears on dialog close, and
+  nothing persists across sessions.
+  - Reason for deferral: the panel is implemented and the application compiles, but the UI was
+    not visually exercised; the handoff class behaviour is covered by fixtures T41..T48.
+- **NQ-34 — BR06 project backup exclusion and manifest.** On a normal Windows host create a
+  project backup containing `.env`, keys and SQL dumps, confirm default exclusion and explicit
+  opt-in inclusion, verify the manifest v2 fields and warning text, and confirm restore reports
+  intentionally omitted sensitive content and leaves existing destination secrets untouched.
+  - Reason for deferral: policy, options, disclosure text and manifest JSON are covered by
+    fixtures T49..T64; the real archive/restore path was not executed natively.
+- **NQ-35 — BR06 native re-verification.** On an unrestricted Windows host repeat the
+  verification (app build, DUnitX 300 tests, focused BR06 filter, five repeated runs, runner
+  self-tests, harness executables, smoke, catalog validation, diff check, manifest) and confirm
+  the three harness executables run without sandbox restrictions.
+  - Reason for deferral: local verification passed in this environment (build 0 errors, 300/300
+    tests, focused 64/64, self-tests 1/1/2/3/0, harness builds exit 0, smoke passed); harness
+    executables were compiled but not run here due to sandbox restrictions.

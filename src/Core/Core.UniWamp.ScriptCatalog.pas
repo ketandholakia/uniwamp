@@ -27,6 +27,7 @@ type
     Content: string;
     TimeoutMs: Cardinal;
     RequiresDatabase: Boolean;
+    CredentialPrompt: string;
   end;
 
   TScriptCatalogItem = record
@@ -42,6 +43,8 @@ type
     RequiresDatabase: Boolean;
     Requirements: TScriptRequirements;
     Steps: TArray<TScriptStep>;
+    Disabled: Boolean;
+    DisabledReason: string;
   end;
 
   TScriptCatalog = class
@@ -126,6 +129,7 @@ begin
   Result.Url := StringValue(ObjectValue, 'url');
   Result.Content := StringValue(ObjectValue, 'content');
   Result.TimeoutMs := IntegerValue(ObjectValue, 'timeoutMs');
+  Result.CredentialPrompt := LowerCase(Trim(StringValue(ObjectValue, 'credentialPrompt')));
   (* create_database / create_database_user obviously require a database regardless of
      whether the catalog entry bothers to say so. Any other step (e.g. the "wp config
      create" / "wp core install" / cli_install.php run steps that consume ${dbName} etc.)
@@ -170,6 +174,8 @@ begin
   Result.AdminPath := '';
   Result.PostInstallNotes := '';
   Result.RequiresDatabase := False;
+  Result.Disabled := False;
+  Result.DisabledReason := '';
   Result.Requirements := Default(TScriptRequirements);
   SetLength(Result.Steps, 0);
   ObjectValue := Value as TJSONObject;
@@ -184,6 +190,8 @@ begin
   Result.Version := StringValue(ObjectValue, 'version');
   Result.AdminPath := StringValue(ObjectValue, 'adminPath');
   Result.PostInstallNotes := StringValue(ObjectValue, 'postInstallNotes');
+  Result.Disabled := BooleanValue(ObjectValue, 'disabled', False);
+  Result.DisabledReason := StringValue(ObjectValue, 'disabledReason');
   Result.Requirements := ParseRequirements(ObjectValue.GetValue('requirements'));
   StepsValue := ObjectValue.GetValue<TJSONArray>('install');
   if Assigned(StepsValue) then

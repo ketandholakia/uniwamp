@@ -157,3 +157,21 @@ Verdict: **BR05-R1 SOURCE ACCEPTED — NATIVE QUALIFICATION DEFERRED** (details 
 Coverage: 236 DUnitX tests (154 existing + 62 BR05 + 20 BR05-R1); 5 repeated runs 236/236.
 BR05-T01..T60 status counts unchanged (43 PASS, 16 PARTIAL, 1 DEFERRED); BR05-R1 mappings are
 in `BR05-test-matrix.md`. Schema version unchanged; distribution manifest unchanged.
+
+## BR06 status (source accepted — native qualification deferred)
+
+BR05-R1 was committed locally as `11666940da02eda6796db511920ceaef3e514335`. BR06 edits remain
+uncommitted for review. Source and local verification complete; native qualification NQ-31..NQ-35
+deferred (see `BR06-exit-review.md`).
+
+| Finding | Status | Resolution |
+| --- | --- | --- |
+| BR06/14 | FIXED (source) | Generated passwords removed from all recipe arguments; `ValidateStepCredentialPolicy` refuses credential placeholders in `run` steps; WordPress/WooCommerce use `credentialPrompt: dbpass` over stdin; Akaunting and OpenCart disabled with reasons. Native WP-CLI prompt run unverified (NQ-31). |
+| BR06/15 | FIXED (source) | Generated admin password is registered for redaction and transferred to `TAdminCredentialHandoff`; the script manager form shows a masked read-only field with explicit Reveal/Hide and Copy buttons, save-before-closing guidance, no automatic clipboard population and clears on destroy. WP/Woo admin password produced by WP-CLI is redacted with reset guidance. Native UI exercise deferred (NQ-33). |
+| BR06/17 | FIXED (source) | `Core.UniWamp.BackupPolicy` excludes private keys, `.env`/framework config, DB exports, auth tokens and SSH credentials by default; `TBackupOptions` provides explicit off-by-default opt-in for private keys and configuration secrets with disclosure warning; manifest v2 records the choices, warnings and omitted categories; SSL key files copied only with opt-in; legacy manifests default to version 1; unsupported versions rejected; restore reports intentionally omitted sensitive content and restore requirements. Native archive/restore exercise deferred (NQ-34). |
+| BR06/20 | FIXED (source) | Split-token, individually quoted structured arguments with trailing-backslash handling, unresolved-placeholder, control-character and credential-placeholder rejection. |
+| BR06/21 | FIXED (source) | Central redaction for listed secret shapes with streaming line-buffered redactor and bounded buffering; fixed `pass=`, Authorization/Bearer ordering, URL userinfo and leading `.ssh\` path handling; 34 compiler warnings/hints. Residual note: every diagnostics call site was not exhaustively re-audited. |
+| BR06 tests | VERIFIED | BR06-T01..T64 in `src/tests/Test.UniWamp.ScriptEngine.pas`; `src/test.bat` 300/300 passed, focused `--run:Test.UniWamp.ScriptEngine.TBR06` 64/64 passed, five repeated runs 300/300, build 0 errors, runner self-tests 1/1/2/3/0, harness builds exit 0, smoke passed, catalog validated, `git diff --check` clean, manifest unchanged. |
+
+Coverage: 300 DUnitX tests (236 baseline + 64 BR06); `src/build.bat` 0 errors, 34 warnings/hints.
+Native qualification NQ-31..NQ-35 remains open; BR06 uncommitted.

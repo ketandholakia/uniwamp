@@ -15,7 +15,8 @@ implementation
 uses
   System.Classes,
   System.IOUtils,
-  Core.UniWamp.Paths;
+  Core.UniWamp.Paths,
+  Core.UniWamp.ScriptSecurity;
 
 procedure AppendTextToLogFile(const FileName, Text: string);
 var
@@ -58,11 +59,7 @@ end;
 
 function RedactSensitiveText(const Text: string): string;
 begin
-  Result := Text;
-  Result := RedactValueAfterKey(Result, 'password=');
-  Result := RedactValueAfterKey(Result, 'pass=');
-  Result := RedactValueAfterKey(Result, 'token=');
-  Result := RedactValueAfterKey(Result, 'secret=');
+  Result := RedactSensitiveValue(Text);
 end;
 
 function ChooseActivityLogClipboardText(const LogFileText, MemoText: string): string;

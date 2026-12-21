@@ -9,7 +9,7 @@
       "homepage": "https://akaunting.com/",
       "license": "BSL",
       "version": "latest",
-      "postInstallNotes": "Log in with email `admin@${projectName}.local` and the generated admin password shown in the install log above. Akaunting's upstream installation guide also includes `npm install` and `npm run dev`; run those inside the project if you need to rebuild frontend assets locally.",
+      "postInstallNotes": "Automatic installation is disabled for credential safety. Follow the disabled reason shown above to finish setup manually.",
       "install": [
         {
           "type": "run",
@@ -33,16 +33,10 @@
           "arguments": "${tools}/composer/composer.phar install --no-interaction",
           "workingDirectory": "${www}/${projectName}",
           "timeoutMs": 900000
-        },
-        {
-          "type": "run",
-          "executable": "${php}",
-          "arguments": "artisan install --db-name=${dbName} --db-username=${dbUser} --db-password=${dbPassword} --admin-email=admin@${projectName}.local --admin-password=${adminPassword}",
-          "workingDirectory": "${www}/${projectName}",
-          "timeoutMs": 900000,
-          "requiresDatabase": true
         }
-      ]
+      ],
+      "disabled": true,
+      "disabledReason": "Akaunting's artisan install accepts database and administrator passwords only as command-line arguments, which would expose them in process listings and diagnostics. Convert .env.example to .env with the generated database name and user, then run php artisan install interactively in your own terminal to choose the administrator credentials."
     },
     {
       "id": "automad",
@@ -509,7 +503,7 @@
       "license": "GPL-3.0-or-later",
       "version": "latest",
       "adminPath": "/admin",
-      "postInstallNotes": "Store admin is at /admin. Log in with username 'admin' and the generated admin password printed in the install log above (shown once \u2014 save it now).",
+      "postInstallNotes": "Automatic installation is disabled for credential safety. Follow the disabled reason shown above to finish setup manually.",
       "install": [
         {
           "type": "run",
@@ -521,16 +515,10 @@
         {
           "type": "create_database_user",
           "destination": "${projectName}_db"
-        },
-        {
-          "type": "run",
-          "executable": "${php}",
-          "arguments": "${www}/${projectName}/upload/install/cli_install.php install --username admin --email admin@${projectName}.local --password ${adminPassword} --http_server http://${projectName}/ --language en-gb --db_driver mysqli --db_hostname ${dbHost} --db_username ${dbUser} --db_password ${dbPassword} --db_database ${dbName} --db_port ${dbPort} --db_prefix oc_",
-          "workingDirectory": "${www}/${projectName}/upload/install",
-          "timeoutMs": 300000,
-          "requiresDatabase": true
         }
-      ]
+      ],
+      "disabled": true,
+      "disabledReason": "OpenCart's cli_install.php accepts the administrator and database passwords only as command-line arguments. Complete the installation through OpenCart's web installer in a browser, choosing your own administrator password and database credentials."
     },
     {
       "id": "phalcon-vokuro",
@@ -863,7 +851,7 @@
       "license": "GPL-3.0-or-later",
       "version": "latest",
       "adminPath": "/wp-admin",
-      "postInstallNotes": "Log in with username 'admin' and the password WP-CLI generated during install (printed once in the install log above). WooCommerce's setup wizard runs on first admin login.",
+      "postInstallNotes": "Log in with username 'admin'. WP-CLI generates the administrator password and prints it once; that line is redacted from the install log, so reset it from a terminal in the project folder with wp-cli.phar user update admin --prompt=user_pass if you did not capture it. WooCommerce's setup wizard runs on first admin login.",
       "install": [
         {
           "type": "create_directory",
@@ -883,10 +871,11 @@
         {
           "type": "run",
           "executable": "${php}",
-          "arguments": "${tools}/wp-cli/wp-cli.phar config create --path=${www}/${projectName} --dbname=${dbName} --dbuser=${dbUser} --dbpass=${dbPassword} --dbhost=${dbHost}:${dbPort} --skip-check",
+          "arguments": "${tools}/wp-cli/wp-cli.phar config create --path=${www}/${projectName} --dbname=${dbName} --dbuser=${dbUser} --dbpass --prompt=dbpass --dbhost=${dbHost}:${dbPort} --skip-check",
           "workingDirectory": "${www}",
           "timeoutMs": 120000,
-          "requiresDatabase": true
+          "requiresDatabase": true,
+          "credentialPrompt": "dbpass"
         },
         {
           "type": "run",
@@ -915,7 +904,7 @@
       "license": "GPL-2.0-or-later",
       "version": "latest",
       "adminPath": "/wp-admin",
-      "postInstallNotes": "Log in with username 'admin' and the password WP-CLI generated during install (printed once in the install log above \u2014 it is not saved anywhere else by this tool).",
+      "postInstallNotes": "Log in with username 'admin'. WP-CLI generates the administrator password and prints it once; that line is redacted from the install log, so reset it from a terminal in the project folder with wp-cli.phar user update admin --prompt=user_pass if you did not capture it.",
       "install": [
         {
           "type": "create_directory",
@@ -935,10 +924,11 @@
         {
           "type": "run",
           "executable": "${php}",
-          "arguments": "${tools}/wp-cli/wp-cli.phar config create --path=${www}/${projectName} --dbname=${dbName} --dbuser=${dbUser} --dbpass=${dbPassword} --dbhost=${dbHost}:${dbPort} --skip-check",
+          "arguments": "${tools}/wp-cli/wp-cli.phar config create --path=${www}/${projectName} --dbname=${dbName} --dbuser=${dbUser} --dbpass --prompt=dbpass --dbhost=${dbHost}:${dbPort} --skip-check",
           "workingDirectory": "${www}",
           "timeoutMs": 120000,
-          "requiresDatabase": true
+          "requiresDatabase": true,
+          "credentialPrompt": "dbpass"
         },
         {
           "type": "run",

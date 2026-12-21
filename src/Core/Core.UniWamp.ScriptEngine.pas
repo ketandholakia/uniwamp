@@ -6,6 +6,7 @@ uses
   Core.UniWamp.ProcessManager,
   Core.UniWamp.Paths,
   Core.UniWamp.ScriptCatalog,
+  Core.UniWamp.ScriptSecurity,
   System.SysUtils;
 
 type
@@ -66,11 +67,13 @@ type
     function SelectedNodeVersion: string;
     function SelectedMariaDbVersion: string;
     function SelectedApacheVersion: string;
+    class function ValidateStepCredentialPolicy(const Step: TScriptStep): string; static;
     function ValidateRequirements(const Item: TScriptCatalogItem;
       const CreateDatabase: Boolean): TScriptPreflightResult;
     function Execute(const Item: TScriptCatalogItem; const ProjectName: string;
       const OnOutput: TScriptOutputEvent = nil; const OnSessionStarted: TScriptSessionEvent = nil;
       const CreateDatabase: Boolean = True): TScriptExecutionResult;
+    function TakeAdminCredential: TAdminCredentialHandoff;
   end;
 
 function FormatGeneratedAdminPasswordMessage(const DatabaseName, Username: string): string;
@@ -503,6 +506,62 @@ begin
   end;
 end;
 
+type
+  TOutputRedactorSink = class
+  private
+    FRedactor: TDiagnosticRedactor;
+    FInner: TScriptOutputEvent;
+    procedure Emit(const Text: string);
+  public
+    constructor Create(const Inner: TScriptOutputEvent);
+    destructor Destroy; override;
+    function MakeHandler: TScriptOutputEvent;
+    procedure Flush;
+  end;
+
+constructor TOutputRedactorSink.Create(const Inner: TScriptOutputEvent);
+begin
+  inherited Create;
+  FRedactor := TDiagnosticRedactor.Create;
+  FInner := Inner;
+end;
+
+destructor TOutputRedactorSink.Destroy;
+begin
+  FRedactor.Free;
+  inherited;
+end;
+
+procedure TOutputRedactorSink.Emit(const Text: string);
+var
+  SafeText: string;
+begin
+  if not Assigned(FInner) then
+    Exit;
+  SafeText := FRedactor.Push(Text);
+  if SafeText <> '' then
+    FInner(SafeText);
+end;
+
+function TOutputRedactorSink.MakeHandler: TScriptOutputEvent;
+begin
+  Result := procedure(const Text: string)
+    begin
+      Emit(Text);
+    end;
+end;
+
+procedure TOutputRedactorSink.Flush;
+var
+  SafeText: string;
+begin
+  if not Assigned(FInner) then
+    Exit;
+  SafeText := FRedactor.Flush;
+  if SafeText <> '' then
+    FInner(SafeText);
+end;
+
 function TScriptEngine.ExpandTokens(const Value: string;
   const Item: TScriptCatalogItem; const ProjectName: string): string;
 begin
@@ -591,6 +650,12 @@ var
   ProgressHandler: TDownloadProgressHandler;
   Session: IInteractiveProcessSession;
   StartError: string;
+  ArgParts: TArray<string>;
+  ArgIndex: Integer;
+  BuiltPart: string;
+  PolicyError: string;
+  PromptSecret: string;
+  PromptOk: Boolean;
 begin
   Output := '';
   Result := False;
@@ -653,9 +718,40 @@ begin
   end;
   if Step.StepType = 'run' then
   begin
+    PolicyError := ValidateStepCredentialPolicy(Step);
+    if PolicyError <> '' then
+    begin
+      Output := PolicyError;
+      Exit(False);
+    end;
     ExecutablePath := SafePath(ExpandTokens(Step.Executable, Item, ProjectName), 'Executable');
     WorkingDirectory := SafePath(ExpandTokens(Step.WorkingDirectory, Item, ProjectName), 'Working directory');
-    Arguments := ExpandTokens(Step.Arguments, Item, ProjectName);
+    Arguments := '';
+    if Trim(Step.Arguments) <> '' then
+    begin
+      if not TStructuredArguments.SplitTemplate(Step.Arguments, ArgParts, PolicyError) then
+      begin
+        Output := 'Unsafe script arguments: ' + PolicyError;
+        Exit(False);
+      end;
+      for ArgIndex := Low(ArgParts) to High(ArgParts) do
+      begin
+        BuiltPart := ExpandTokens(ArgParts[ArgIndex], Item, ProjectName);
+        if (Pos('${', BuiltPart) > 0) or ContainsCredentialToken(BuiltPart) then
+        begin
+          Output := 'Unsafe script arguments: unresolved or credential placeholder in argument ' +
+            IntToStr(ArgIndex + 1) + '.';
+          Exit(False);
+        end;
+        if Pos(#0, BuiltPart) > 0 then
+        begin
+          Output := 'Unsafe script arguments: control character in argument ' +
+            IntToStr(ArgIndex + 1) + '.';
+          Exit(False);
+        end;
+        Arguments := Trim(Arguments + ' ' + TStructuredArguments.QuoteArgument(BuiltPart));
+      end;
+    end;
     if SameText(ExtractFileName(ExecutablePath), 'php.exe') then
       Arguments := Trim(PhpCliPrefix(ExecutablePath) + ' ' + Arguments);
     Session := TProcessManager.StartInteractive(ExecutablePath, Arguments, WorkingDirectory, OnOutput, StartError);
@@ -667,6 +763,22 @@ begin
     try
       if Assigned(OnSessionStarted) then
         OnSessionStarted(Session);
+      if Step.CredentialPrompt <> '' then
+      begin
+        PromptSecret := '';
+        if Step.CredentialPrompt = 'dbpass' then
+          PromptSecret := FDbPassword
+        else if Step.CredentialPrompt = 'adminpass' then
+          PromptSecret := FAdminPassword;
+        PromptOk := (PromptSecret <> '') and Session.SendLine(PromptSecret);
+        Session.CloseInput;
+        if not PromptOk then
+        begin
+          Session.Terminate;
+          Output := 'Credential prompt could not be delivered over standard input.';
+          Exit(False);
+        end;
+      end;
       if (Step.TimeoutMs > 0) and not Session.WaitForExit(Step.TimeoutMs) then
       begin
         Session.Terminate;
@@ -701,10 +813,13 @@ begin
        capped at 32 chars; project names are already restricted to a safe charset by
        ValidateProjectName before they ever reach the engine. *)
     DestinationPath := ExpandTokens(Step.Destination, Item, ProjectName);
+    PolicyError := GenerateRandomPassword(24);
     if not CreateDatabaseUser(DestinationPath, Copy(ProjectName, 1, 32),
-      GenerateRandomPassword(24), Output) then
+      PolicyError, Output) then
       Exit(False);
+    TSecretRegistry.RegisterSecret(PolicyError);
     FAdminPassword := GenerateRandomPassword(16);
+    TSecretRegistry.RegisterSecret(FAdminPassword);
     if Assigned(OnOutput) then
       OnOutput(FormatGeneratedAdminPasswordMessage(FDbName, FDbUser));
     Exit(True);
@@ -718,60 +833,110 @@ function TScriptEngine.Execute(const Item: TScriptCatalogItem; const ProjectName
 var
   I: Integer;
   StepOutput: string;
+  Sink: TOutputRedactorSink;
+  SafeOutput: TScriptOutputEvent;
 begin
   Result.Success := False;
   Result.CompletedSteps := 0;
   Result.Message := '';
   Result.Output := '';
+  Sink := nil;
+  SafeOutput := nil;
+  if Assigned(OnOutput) then
+  begin
+    Sink := TOutputRedactorSink.Create(OnOutput);
+    SafeOutput := Sink.MakeHandler();
+  end;
   FDbName := '';
   FDbUser := '';
   FDbPassword := '';
   FAdminPassword := '';
+  StepOutput := '';
   try
-    for I := Low(Item.Steps) to High(Item.Steps) do
+    if Item.Disabled then
     begin
-      if Item.Steps[I].RequiresDatabase and not CreateDatabase then
-      begin
-        (* "Create database" is unchecked: skip this step (and anything else marked
-           requiresDatabase) entirely rather than running it with empty ${dbName}/
-           ${dbUser}/${dbPassword} tokens, which would just produce a broken command. *)
-        Inc(Result.CompletedSteps);
-        if Assigned(OnOutput) then
-          OnOutput(Format('Skipped step %d (%s) - database creation is disabled for this install.',
-            [I + 1, Item.Steps[I].StepType]));
-        Continue;
-      end;
-      if not RunStep(Item.Steps[I], Item, ProjectName, StepOutput, OnOutput, OnSessionStarted) then
-      begin
-        Result.Message := Format('Step %d failed.', [I + 1]);
-        Result.Output := StepOutput;
-        Exit;
-      end;
-      Inc(Result.CompletedSteps);
-      (* 'run' steps now stream their output live, chunk by chunk, via the OnOutput
-         callback passed straight into RunAndCaptureOutput. Re-emitting the full
-         StepOutput here would print everything a second time. Other step types
-         (extract_zip, copy_tree, download, create_database, ...) don't stream, so
-         they still need this one-shot dump. *)
-      if Assigned(OnOutput) and (Trim(StepOutput) <> '') and
-        not SameText(Item.Steps[I].StepType, 'run') then
-        OnOutput(StepOutput);
-      if StepOutput <> '' then
-        Result.Output := Result.Output + StepOutput + sLineBreak;
+      if Trim(Item.DisabledReason) <> '' then
+        Result.Message := Item.Name + ' automatic installation is disabled: ' + Item.DisabledReason
+      else
+        Result.Message := Item.Name + ' automatic installation is disabled because its recipe cannot deliver credentials securely.';
+      Exit;
     end;
-    Result.Success := True;
-    if CreateDatabase then
-      Result.Message := Format('%s completed successfully.', [Item.Name])
-    else
-      Result.Message := Format('%s scaffolded (no database was created - install steps that ' +
-        'need one were skipped).', [Item.Name]);
-  except
-    on E: Exception do
+    try
+      for I := Low(Item.Steps) to High(Item.Steps) do
+      begin
+        if Item.Steps[I].RequiresDatabase and not CreateDatabase then
+        begin
+          Inc(Result.CompletedSteps);
+          if Assigned(SafeOutput) then
+            SafeOutput(Format('Skipped step %d (%s) - database creation is disabled for this install.',
+              [I + 1, Item.Steps[I].StepType]));
+          Continue;
+        end;
+        if not RunStep(Item.Steps[I], Item, ProjectName, StepOutput, SafeOutput, OnSessionStarted) then
+        begin
+          Result.Message := Format('Step %d failed.', [I + 1]);
+          Result.Output := RedactSensitiveValue(StepOutput);
+          Exit;
+        end;
+        Inc(Result.CompletedSteps);
+        if Assigned(SafeOutput) and (Trim(StepOutput) <> '') and
+          not SameText(Item.Steps[I].StepType, 'run') then
+          SafeOutput(StepOutput);
+        if StepOutput <> '' then
+          Result.Output := Result.Output + StepOutput + sLineBreak;
+      end;
+      Result.Success := True;
+      if CreateDatabase then
+        Result.Message := Format('%s completed successfully.', [Item.Name])
+      else
+        Result.Message := Format('%s scaffolded (no database was created - install steps that ' +
+          'need one were skipped).', [Item.Name]);
+    except
+      on E: Exception do
+      begin
+        Result.Success := False;
+        Result.Message := RedactSensitiveValue(E.Message);
+        Result.Output := RedactSensitiveValue(StepOutput);
+      end;
+    end;
+  finally
+    if not Result.Success then
     begin
-      Result.Message := E.Message;
-      Result.Output := StepOutput;
+      if FDbPassword <> '' then
+        TSecretRegistry.ForgetSecret(FDbPassword);
+      if FAdminPassword <> '' then
+        TSecretRegistry.ForgetSecret(FAdminPassword);
+      FAdminPassword := '';
+    end;
+    if Assigned(Sink) then
+    begin
+      Sink.Flush;
+      Sink.Free;
     end;
   end;
+end;
+
+function TScriptEngine.TakeAdminCredential: TAdminCredentialHandoff;
+begin
+  Result := TAdminCredentialHandoff.Create;
+  Result.SetCredential(FAdminPassword);
+  FAdminPassword := '';
+end;
+
+class function TScriptEngine.ValidateStepCredentialPolicy(const Step: TScriptStep): string;
+begin
+  Result := '';
+  if not SameText(Step.StepType, 'run') then
+    Exit;
+  if TStructuredArguments.ContainsCredentialPlaceholder(Step.Arguments) then
+  begin
+    Result := 'This recipe step passes a generated credential as a child-process argument, ' +
+      'which is not allowed. The recipe must be updated to use a private credential channel.';
+    Exit;
+  end;
+  if (Step.CredentialPrompt <> '') and (Step.CredentialPrompt <> 'dbpass') and
+     (Step.CredentialPrompt <> 'adminpass') then
+    Result := 'Unsupported credential prompt channel: ' + Step.CredentialPrompt;
 end;
 
 function TScriptEngine.ValidateRequirements(const Item: TScriptCatalogItem;
@@ -781,6 +946,8 @@ var
   Errors: TStringList;
   InstalledVersion: string;
   MissingVersionText: string;
+  I: Integer;
+  PolicyError: string;
 begin
   Result.Success := True;
   Result.Summary := '';
@@ -854,6 +1021,13 @@ begin
       else if InstalledVersion = '' then
         Errors.Add(Format('%s needs MariaDB tools for the database setup steps, but no MariaDB client was detected.',
           [Item.Name]));
+    end;
+
+    for I := Low(Item.Steps) to High(Item.Steps) do
+    begin
+      PolicyError := ValidateStepCredentialPolicy(Item.Steps[I]);
+      if PolicyError <> '' then
+        Errors.Add(Format('Step %d: %s', [I + 1, PolicyError]));
     end;
 
     if Trim(Item.Requirements.Notes) <> '' then

@@ -10,6 +10,7 @@ type
   TBackupKind = (bkProject, bkDatabase);
 
   TProjectBackupManifest = record
+    ManifestVersion: Integer;
     BackupKind: string;
     CreatedAtUtc: string;
     UniWampVersion: string;
@@ -22,6 +23,13 @@ type
     ProjectArchiveFile: string;
     ProjectArchiveSha256: string;
     MetadataFileName: string;
+    IncludedCategories: string;
+    ExcludedCategories: string;
+    PrivateKeyIncluded: Boolean;
+    SensitiveContentIncluded: Boolean;
+    SensitiveContentWarning: string;
+    RestoreRequirements: string;
+    ExcludedSensitiveFileCount: Integer;
   end;
 
 function BackupKindName(const Value: TBackupKind): string;
@@ -45,6 +53,7 @@ end;
 function ProjectBackupManifestToJson(const Manifest: TProjectBackupManifest): TJSONObject;
 begin
   Result := TJSONObject.Create;
+  Result.AddPair('manifestVersion', TJSONNumber.Create(Manifest.ManifestVersion));
   Result.AddPair('backupKind', Manifest.BackupKind);
   Result.AddPair('createdAtUtc', Manifest.CreatedAtUtc);
   Result.AddPair('uniwampVersion', Manifest.UniWampVersion);
@@ -57,6 +66,13 @@ begin
   Result.AddPair('projectArchiveFile', Manifest.ProjectArchiveFile);
   Result.AddPair('projectArchiveSha256', Manifest.ProjectArchiveSha256);
   Result.AddPair('metadataFileName', Manifest.MetadataFileName);
+  Result.AddPair('includedCategories', Manifest.IncludedCategories);
+  Result.AddPair('excludedCategories', Manifest.ExcludedCategories);
+  Result.AddPair('privateKeyIncluded', TJSONBool.Create(Manifest.PrivateKeyIncluded));
+  Result.AddPair('sensitiveContentIncluded', TJSONBool.Create(Manifest.SensitiveContentIncluded));
+  Result.AddPair('sensitiveContentWarning', Manifest.SensitiveContentWarning);
+  Result.AddPair('restoreRequirements', Manifest.RestoreRequirements);
+  Result.AddPair('excludedSensitiveFileCount', TJSONNumber.Create(Manifest.ExcludedSensitiveFileCount));
 end;
 
 function VHostEntryToJson(const Entry: TVHostEntry): TJSONObject;
