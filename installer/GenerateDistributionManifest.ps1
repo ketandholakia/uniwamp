@@ -5,6 +5,47 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Get-UniWampReleaseIdentity {
+  param(
+    [Parameter(Mandatory = $true)][string]$IdentityPath
+  )
+
+  if (-not (Test-Path -LiteralPath $IdentityPath -PathType Leaf)) {
+    throw "Release identity file not found: $IdentityPath"
+  }
+
+  $macros = @{}
+  foreach ($line in Get-Content -LiteralPath $IdentityPath) {
+    if ($line -match '^\s*#define\s+([A-Za-z0-9_]+)\s+"([^"]+)"\s*$') {
+      $macros[$Matches[1]] = $Matches[2]
+    }
+  }
+
+  foreach ($name in @('UniWampSemanticVersion', 'UniWampDisplayVersion', 'UniWampNumericVersion')) {
+    if (-not $macros.ContainsKey($name)) {
+      throw "Release identity macro missing: $name ($IdentityPath)"
+    }
+  }
+
+  $semantic = $macros['UniWampSemanticVersion']
+  $display = $macros['UniWampDisplayVersion']
+  $numeric = $macros['UniWampNumericVersion']
+  if ($numeric -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+    throw "Release numeric version must be four-part for Windows compatibility: $numeric"
+  }
+  if ($display -ne ('v' + $semantic)) {
+    throw "Release display version '$display' does not match semantic version '$semantic'."
+  }
+
+  [pscustomobject]@{
+    SemanticVersion = $semantic
+    DisplayVersion = $display
+    NumericVersion = $numeric
+  }
+}
+
+$releaseIdentity = Get-UniWampReleaseIdentity -IdentityPath (Join-Path $PSScriptRoot 'UniWamp.Version.issinc')
+
 function Get-Sha256Hash {
   param([Parameter(Mandatory = $true)][string]$Path)
 
@@ -87,7 +128,7 @@ function New-ComponentEntry {
 }
 
 $components = @(
-  New-ComponentEntry -Name 'UniWamp' -Version 'v0.2.0-alpha' -SourceUrl 'https://github.com/ketandholakia/uniwamp' -License 'MIT' -SourcePath 'src\tmpbuild\bin\UniWamp.exe' -TargetPath '{app}\UniWamp.exe'
+  New-ComponentEntry -Name 'UniWamp' -Version $releaseIdentity.DisplayVersion -SourceUrl 'https://github.com/ketandholakia/uniwamp' -License 'MIT' -SourcePath 'src\tmpbuild\bin\UniWamp.exe' -TargetPath '{app}\UniWamp.exe'
   New-ComponentEntry -Name 'Apache HTTP Server' -Version '2.4.68' -SourceUrl 'https://httpd.apache.org/download.cgi' -License 'Apache-2.0' -SourcePath 'runtime\apache' -TargetPath '{app}\runtime\apache' -PrimaryArtifact 'runtime\apache\bin\httpd.exe'
   New-ComponentEntry -Name 'MariaDB Server' -Version '11.8.8.0' -SourceUrl 'https://mariadb.org/download/' -License 'GPL-2.0-only' -SourcePath 'runtime\mariadb' -TargetPath '{app}\runtime\mariadb' -PrimaryArtifact 'runtime\mariadb\bin\mariadbd.exe'
   New-ComponentEntry -Name 'PHP 8.2' -Version '8.2.32' -SourceUrl 'https://www.php.net/downloads.php' -License 'PHP License' -SourcePath 'runtime\php\php82' -TargetPath '{app}\runtime\php\php82' -PrimaryArtifact 'runtime\php\php82\php.exe'
@@ -110,11 +151,11 @@ $components = @(
 $manifest = [ordered]@{
   schemaVersion = 1
   repository = 'https://github.com/ketandholakia/uniwamp'
-  releaseVersion = 'v0.2.0-alpha'
+  releaseVersion = $releaseIdentity.DisplayVersion
   app = [ordered]@{
     name = 'UniWamp'
-    version = '0.2.0.0'
-    displayVersion = 'v0.2.0-alpha'
+    version = $releaseIdentity.NumericVersion
+    displayVersion = $releaseIdentity.DisplayVersion
     sourcePath = 'src\tmpbuild\bin\UniWamp.exe'
     targetPath = '{app}\UniWamp.exe'
     sha256 = (Get-Sha256Hash -Path (Join-Path $RepoRoot 'src\tmpbuild\bin\UniWamp.exe'))

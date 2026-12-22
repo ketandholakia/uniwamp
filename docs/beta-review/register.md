@@ -199,3 +199,30 @@ consumer portability verifier with negative controls, and `scripts/verify-br07-d
 See `BR07.md`, `BR07-portability-encoding.md`, `BR07-encoding-contract.md`,
 `BR07-dashboard-compatibility.md`, `BR07-hosts-preservation.md`, `BR07-vhost-recovery.md`,
 `BR07-test-matrix.md`, `BR07-exit-review.md`, `BR07-D-checkpoint.md`.
+
+## BR08 — Installer standardization and payload correctness (BR08-B)
+
+Status date: 2026-12-22. BR08-A parent checkpoint: `5965732d4fc5e74c3c69b689c9235986870b9dae`
+(`docs(br08-a): checkpoint approved installer audit and decisions`, not pushed).
+Operator decisions are recorded in `BR08-operator-decisions.md` (D01..D18); BR08-B implements the
+approved installer scope in source. Inno Setup (`ISCC.exe`) is not installed on this host, so no
+installer was compiled and no native installation, upgrade, or uninstall was executed. Actual
+installer compilation is not reported as passed.
+
+| Area | Status | Evidence |
+|---|---|---|
+| BR08-B profiles, payload, version identity, build script | SOURCE COMPLETE — INSTALLER COMPILATION DEFERRED | Five active wrappers (`UniWamp.Php82.iss`, `UniWamp.Php83.iss`, `UniWamp.Php84.iss`, `UniWamp.Php85.iss`, `UniWamp.Full.iss`) include `UniWamp.Common.issinc`; retired `UniWamp.iss`, `UniWamp.Minimum.iss`, `UniWamp.Standard.iss` fail with explicit `#error`; single version source `UniWamp.Version.issinc` (`0.2.0-beta` / `v0.2.0-beta` / `0.2.0.0`); output names `UniWamp-0.2.0-beta-<Profile>-x64.exe`; shared `AppId`/`AppMutex`; `x64compatible`; per-profile PHP payload; preserved user-data paths; path/transition/recovery/identity/lock gates; `build-installer.bat` profiles/`all`/`validate`; `BR08-B-profile-matrix.md` |
+| BR08-B upgrade and preservation policy | SOURCE COMPLETE — NATIVE QUALIFICATION DEFERRED | Ownership matrix (11 items), 8 pre-installation gates, transition matrix, 12 upgrade scenarios with expected behavior, protection, source location, remaining risks and native requirement; acknowledged gap: no installed-version comparison, so same-profile downgrade is structurally allowed; `BR08-B-upgrade-policy.md` |
+| BR08-B tests on current tree | VERIFIED (static/simulation/unit only) | `scripts/verify-br08-installer-profiles.ps1` 30 found/30 passed/0 failed exit 0; `-NegativeControls` 42 found/42 passed/0 failed exit 0 (30 checks + 12 synthetic controls, not 60 tests); `installer/build-installer.bat validate` 30 found/30 passed exit 0; `./src/tests/UniWampTests.exe` 361 found/361 passed/0 failed/0 errored exit 0; `git diff --check` exit 0; `installer/distribution-manifest.json` unchanged from BR08-A (`releaseVersion='v0.2.0-alpha'`); `BR08-B-test-matrix.md` |
+| BR08-B native qualification | OPEN — DEFERRED | `NQ-46`..`NQ-55` in `NATIVE-QUALIFICATION.md` (compilation, payload inventory, install, reinstall/upgrade, cross-profile upgrade, blocked transitions, guards/prerequisite exit codes, uninstall, wizard path/Unicode, compiled version metadata) |
+| BR08-B documentation and checkpoint | LOCAL COMMIT (NOT PUSHED) | `BR08-B.md`, `BR08-B-profile-matrix.md`, `BR08-B-upgrade-policy.md`, `BR08-B-test-matrix.md`, `BR08-B-exit-review.md`; updated `README.md`, `docs/installation.md`, `docs/RELEASE_PROCESS.md`, `register.md`, `NATIVE-QUALIFICATION.md`; no BR08-C work, manifest regeneration, dependency download, Inno Setup installation, tag, push, signing or publication; verdict **BR08-B CHECKPOINT COMPLETE — INSTALLER COMPILATION DEFERRED** |
+
+Finding disposition for the BR08 section:
+
+- BR08/22 (profiles/payload): addressed in source by active profile wrappers and payload selection; native compilation and inventory deferred (`NQ-46`, `NQ-47`).
+- BR08/23 (licence text and manifest depth): untouched in BR08-B by operator scope; manifest regeneration and independent approved input inventory belong to BR08-C.
+- BR08/24 (beta bootstrap scripts): not in BR08-B scope; no script was run.
+- BR08/25 (version identity/docs consistency): installer version source, output names, README, `docs/installation.md`, `docs/RELEASE_PROCESS.md` aligned to `0.2.0-beta`; tracked manifest (`v0.2.0-alpha`), historical release notes and tags remain unchanged for BR08-C/operator decision (`NQ-55`).
+
+See `BR08-B.md`, `BR08-B-profile-matrix.md`, `BR08-B-upgrade-policy.md`,
+`BR08-B-test-matrix.md`, `BR08-B-exit-review.md`.

@@ -402,3 +402,65 @@ exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behav
   notices and recovery status presentation.
   - Reason for deferral: the application compiles and unit fixtures cover the underlying
     results, but the UI was not visually exercised in this environment.
+
+## BR08 — Installer profile, payload, and upgrade qualification (NQ-46..NQ-55)
+
+These items qualify the BR08-B installer changes. The BR08-B verifier
+(`scripts/verify-br08-installer-profiles.ps1`) proves static declarations and fixture simulations
+only; none of the items below was executed on this host.
+
+- **NQ-46 — Inno Setup compilation of all five active profiles.** On a host with Inno Setup 6
+  (`ISCC.exe`), Delphi, and the payload inputs, run `installer\build-installer.bat all` (and each
+  profile `PHP82`, `PHP83`, `PHP84`, `PHP85`, `Full`); confirm exit 0, five uniquely named
+  `UniWamp-0.2.0-beta-<Profile>-x64.exe` outputs, `x64compatible` architecture acceptance, and
+  that retired wrappers fail with their `#error`.
+  - Reason for deferral: `ISCC.exe` is not installed on this machine; only static assertions,
+    fixture simulation, negative controls, and `build-installer.bat validate` ran.
+- **NQ-47 — Compiled payload inventory per profile.** Inspect the compiled installers' file
+  lists and confirm PHP82/83/84/85 stage only their own `runtime\php\phpXX`, Full stages PHP
+  8.2–8.5, common tools and Node.js are staged once, Full-only tools appear only in Full, and no
+  payload targets `www`, `vhosts`, `ssl`, `config`, `mariadb\data`, or excluded mutable config.
+  - Reason for deferral: requires compiled installers; simulation checks only prove the source
+    declarations.
+- **NQ-48 — Clean-machine first installation.** On a disposable elevated Windows x64 host,
+  install a profile through the real wizard: elevation, Visual C++ prerequisite path, default
+  `{userdocs}\UniWamp` or chosen local fixed folder, shortcuts, `HKLM64\Software\UniWamp`
+  registry values, and first launch with generated directory layout.
+  - Reason for deferral: no installer was compiled and no disposable elevated host was used.
+- **NQ-49 — Same-profile reinstall and upgrade.** After creating projects, database data,
+  config and template edits, certificates, and backups, rerun the same-profile installer (same
+  and newer version) and confirm installer-owned files update while user state, `data`, `my.ini`,
+  `httpd.conf`, `config`, and templates are preserved. Also confirm the recorded downgrade
+  behavior: an older same-profile installer is allowed because no installed-version check exists.
+  - Reason for deferral: native installer execution is unavailable on this host.
+- **NQ-50 — Cross-profile additive upgrade.** Upgrade PHP82 to PHP83 and single-PHP to Full in
+  place; confirm the shared AppId, additive payload staging, retention of previously installed
+  runtime files, and preservation of user state.
+  - Reason for deferral: native installer execution is unavailable on this host.
+- **NQ-51 — Blocked profile transitions.** Pre-seed `InstallProfile=Full` and an unknown value,
+  then run a single-PHP installer; confirm refusal before any file write with recovery guidance.
+  Confirm same-profile downgrade behavior matches `BR08-B-upgrade-policy.md` scenario 7.
+  - Reason for deferral: native installer execution is unavailable on this host.
+- **NQ-52 — Guarded conditions and prerequisite exit codes.** With UniWamp running (AppMutex),
+  real Apache/MariaDB identity markers, locked runtime files, and an active
+  `config\recovery\active-operation.json`, confirm installation refuses without terminating
+  processes or deleting markers/journal; exercise Visual C++ prerequisite missing/current/
+  failure/reboot-required exit codes.
+  - Reason for deferral: native execution with real services and prerequisite states was not
+    performed.
+- **NQ-53 — Uninstall with existing user data.** After creating projects, database data,
+  config, templates, certificates, and backups, uninstall and confirm only installer-owned
+  files, shortcuts, and the `InstallProfile` registry value are removed; user-state directories
+  and files survive and no recursive delete occurs.
+  - Reason for deferral: native uninstall execution is unavailable on this host.
+- **NQ-54 — Real wizard path validation and Unicode root.** Exercise UNC/network/mapped/
+  removable/protected/too-long/invalid-character/trailing space-or-period paths at Next and
+  `PrepareToInstall`; install successfully into a valid local fixed Unicode path and confirm the
+  BR07 runtime path contract holds.
+  - Reason for deferral: real wizard interaction and installation were not executed.
+- **NQ-55 — Compiled version metadata and release identity.** Inspect compiled installer file
+  and Add/Remove Programs version metadata (`0.2.0.0` numeric, `v0.2.0-beta` display) and output
+  filenames against `installer/UniWamp.Version.issinc`; track distribution manifest identity
+  alignment (`0.2.0-beta`) as the separate BR08-C deliverable.
+  - Reason for deferral: compilation is unavailable; manifest regeneration is out of BR08-B
+    scope.

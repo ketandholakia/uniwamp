@@ -1,14 +1,79 @@
+; UniWamp installer core (BR08-B).
+#include "UniWamp.Version.issinc"
+
 #define MyAppName "UniWamp"
 #define MyAppExeName "UniWamp.exe"
-#define MyAppVersion "0.2.0.0"
-#define MyAppDisplayVersion "v0.2.0-alpha"
+#define MyAppVersion UniWampNumericVersion
+#define MyAppDisplayVersion UniWampDisplayVersion
 #define BundledNodeVersion "node-v22.23.1-win-x64"
+
+; Authoritative profile selection (BR08-B D02/D03): InstallerProfileName only.
+#ifndef InstallerProfileName
+  #error Missing installer profile selection. Use installer/UniWamp.Php82.iss, installer/UniWamp.Php83.iss, installer/UniWamp.Php84.iss, installer/UniWamp.Php85.iss, or installer/UniWamp.Full.iss (or build-installer.bat PHP82, PHP83, PHP84, PHP85, Full, or all).
+#endif
+
+#ifdef InstallerProfileGeneric
+  #error Conflicting or retired installer profile selection. InstallerProfileGeneric is obsolete. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfileStandard
+  #error Conflicting or retired installer profile selection. Standard is retired. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfileMinimum
+  #error Conflicting or retired installer profile selection. Minimum is retired. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfilePhp82
+  #error Conflicting or retired installer profile selection. InstallerProfilePhp82 is obsolete. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfilePhp83
+  #error Conflicting or retired installer profile selection. InstallerProfilePhp83 is obsolete. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfilePhp84
+  #error Conflicting or retired installer profile selection. InstallerProfilePhp84 is obsolete. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfilePhp85
+  #error Conflicting or retired installer profile selection. InstallerProfilePhp85 is obsolete. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfileAllPhp
+  #error Conflicting or retired installer profile selection. InstallerProfileAllPhp is obsolete. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+#ifdef InstallerProfileFull
+  #error Conflicting or retired installer profile selection. InstallerProfileFull is obsolete. Define only InstallerProfileName as PHP82, PHP83, PHP84, PHP85, or Full.
+#endif
+
+#if InstallerProfileName == "PHP82"
+  #define UniWampProfilePhp82
+  #define UniWampProfileBundledWebTools
+#else
+  #if InstallerProfileName == "PHP83"
+    #define UniWampProfilePhp83
+    #define UniWampProfileBundledWebTools
+  #else
+    #if InstallerProfileName == "PHP84"
+      #define UniWampProfilePhp84
+      #define UniWampProfileBundledWebTools
+    #else
+      #if InstallerProfileName == "PHP85"
+        #define UniWampProfilePhp85
+        #define UniWampProfileBundledWebTools
+      #else
+        #if InstallerProfileName == "Full"
+          #define UniWampProfileAllPhp
+          #define UniWampProfileBundledWebTools
+          #define UniWampProfileFullTools
+        #else
+          #error Unsupported installer profile. Allowed profiles are PHP82, PHP83, PHP84, PHP85, and Full. Legacy wrappers UniWamp.iss, UniWamp.Minimum.iss, and UniWamp.Standard.iss are retired.
+        #endif
+      #endif
+    #endif
+  #endif
+#endif
 
 [Setup]
 AppId={{B1E4A0B5-4D8E-4D2A-8D1B-9D7D2A77F3C1}
 AppName={#MyAppName}
-AppVersion={#MyAppDisplayVersion}
-AppVerName={#MyAppName} {#MyAppDisplayVersion}
+AppVersion={#UniWampSemanticVersion}
+AppVerName={#MyAppName} {#UniWampDisplayVersion}
+UninstallDisplayName={#MyAppName} {#UniWampDisplayVersion}
 AppPublisher=UniWamp
 DefaultDirName={userdocs}\UniWamp
 DefaultGroupName=UniWamp
@@ -17,34 +82,43 @@ DisableDirPage=no
 AllowNoIcons=yes
 PrivilegesRequired=admin
 OutputDir=Output
-OutputBaseFilename=UniWamp-{#InstallerProfileName}-Setup-{#MyAppDisplayVersion}
+OutputBaseFilename=UniWamp-{#UniWampSemanticVersion}-{#InstallerProfileName}-x64
 SetupIconFile=..\src\UniWamp_Icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x86compatible x64compatible
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+AppMutex=UniWamp_SingleInstance_Mutex
 CloseApplications=no
 DisableStartupPrompt=yes
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
-VersionInfoVersion={#MyAppVersion}
-VersionInfoProductVersion={#MyAppVersion}
+VersionInfoVersion={#UniWampNumericVersion}
+VersionInfoProductVersion={#UniWampNumericVersion}
+VersionInfoTextVersion={#UniWampDisplayVersion}
+VersionInfoProductTextVersion={#UniWampDisplayVersion}
 VersionInfoDescription=UniWamp portable WAMP dashboard
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Dirs]
-Name: "{app}\config"
-Name: "{app}\config\generated"
-Name: "{app}\logs"
-Name: "{app}\ssl"
-Name: "{app}\tmp"
-Name: "{app}\vhosts"
-Name: "{app}\www"
-Name: "{app}\bin\cmder\config\profile.d"
+Name: "{app}\config"; Flags: uninsneveruninstall
+Name: "{app}\config\generated"; Flags: uninsneveruninstall
+Name: "{app}\config\recovery"; Flags: uninsneveruninstall
+Name: "{app}\logs"; Flags: uninsneveruninstall
+Name: "{app}\backups"; Flags: uninsneveruninstall
+Name: "{app}\backups\projects"; Flags: uninsneveruninstall
+Name: "{app}\backups\databases"; Flags: uninsneveruninstall
+Name: "{app}\ssl"; Flags: uninsneveruninstall
+Name: "{app}\tmp"; Flags: uninsneveruninstall
+Name: "{app}\vhosts"; Flags: uninsneveruninstall
+Name: "{app}\www"; Flags: uninsneveruninstall
+Name: "{app}\runtime\mariadb\data"; Flags: uninsneveruninstall
+Name: "{app}\bin\cmder\config"; Flags: uninsneveruninstall
+Name: "{app}\bin\cmder\config\profile.d"; Flags: uninsneveruninstall
 Name: "{app}\runtime\tools"
 Name: "{app}\runtime\tools\composer"
 Name: "{app}\runtime\tools\git"
@@ -62,96 +136,53 @@ Name: "{app}\scripts"
 Source: "redist\vc_redist.x64.exe"; Flags: dontcopy
 Source: "..\src\tmpbuild\bin\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\src\UniWamp_Icon.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\runtime\apache\*"; DestDir: "{app}\runtime\apache"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\mariadb\*"; DestDir: "{app}\runtime\mariadb"; Excludes: "data\*,data.bak-*"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\runtime\apache\*"; DestDir: "{app}\runtime\apache"; Excludes: "httpd.conf,httpd.conf.bak*"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\runtime\mariadb\*"; DestDir: "{app}\runtime\mariadb"; Excludes: "data\*,data.bak-*,data_backup\*,my.ini,my.ini.bak*"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs createallsubdirs ignoreversion onlyifdoesntexist
 Source: "..\home\*"; DestDir: "{app}\home"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\bin\cmder\*"; DestDir: "{app}\bin\cmder"; Excludes: "config\*"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\lite-xl\*"; DestDir: "{app}\runtime\tools\lite-xl"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\putty\*"; DestDir: "{app}\runtime\tools\putty"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\winscp\*"; DestDir: "{app}\runtime\tools\winscp"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\runtime\tools\winscp\*"; DestDir: "{app}\runtime\tools\winscp"; Excludes: "WinSCP.ini,winscp.rnd,temp\*"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: recursesubdirs createallsubdirs ignoreversion
 
-#ifdef InstallerProfileStandard
-#undef InstallerProfileStandard
-#define InstallerProfilePhp85
-#endif
-
-#ifdef InstallerProfileMinimum
-#undef InstallerProfileMinimum
-#define InstallerProfilePhp82
-#endif
-
-#ifdef InstallerProfileFull
-#undef InstallerProfileFull
-#define InstallerProfileAllPhp
-#endif
-
-#ifdef InstallerProfilePhp82
-#ifndef InstallerProfileBundledWebTools
-#define InstallerProfileBundledWebTools
-#endif
-#endif
-
-#ifdef InstallerProfilePhp83
-#ifndef InstallerProfileBundledWebTools
-#define InstallerProfileBundledWebTools
-#endif
-#endif
-
-#ifdef InstallerProfilePhp84
-#ifndef InstallerProfileBundledWebTools
-#define InstallerProfileBundledWebTools
-#endif
-#endif
-
-#ifdef InstallerProfilePhp85
-#ifndef InstallerProfileBundledWebTools
-#define InstallerProfileBundledWebTools
-#endif
-#endif
-
-#ifdef InstallerProfileAllPhp
-#ifndef InstallerProfileBundledWebTools
-#define InstallerProfileBundledWebTools
-#endif
-#endif
-
-#ifdef InstallerProfilePhp82
+#ifdef UniWampProfilePhp82
 Source: "..\runtime\php\php82\*"; DestDir: "{app}\runtime\php\php82"; Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
-
-#ifdef InstallerProfilePhp83
+#ifdef UniWampProfilePhp83
 Source: "..\runtime\php\php83\*"; DestDir: "{app}\runtime\php\php83"; Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
-
-#ifdef InstallerProfilePhp84
+#ifdef UniWampProfilePhp84
 Source: "..\runtime\php\php84\*"; DestDir: "{app}\runtime\php\php84"; Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
-
-#ifdef InstallerProfilePhp85
+#ifdef UniWampProfilePhp85
 Source: "..\runtime\php\php85\*"; DestDir: "{app}\runtime\php\php85"; Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
 
-#ifdef InstallerProfileAllPhp
+#ifdef UniWampProfileAllPhp
 Source: "..\runtime\php\php82\*"; DestDir: "{app}\runtime\php\php82"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\php\php83\*"; DestDir: "{app}\runtime\php\php83"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\php\php84\*"; DestDir: "{app}\runtime\php\php84"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\php\php85\*"; DestDir: "{app}\runtime\php\php85"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\composer\*"; DestDir: "{app}\runtime\tools\composer"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\git\*"; DestDir: "{app}\runtime\tools\git"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\wp-cli\*"; DestDir: "{app}\runtime\tools\wp-cli"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\mailpit\*"; DestDir: "{app}\runtime\tools\mailpit"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\redis\*"; DestDir: "{app}\runtime\tools\redis"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\memcached\*"; DestDir: "{app}\runtime\tools\memcached"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\winscp\*"; DestDir: "{app}\runtime\tools\winscp"; Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
 
-#ifdef InstallerProfileBundledWebTools
-Source: "..\runtime\tools\composer\*"; DestDir: "{app}\runtime\tools\composer"; Flags: recursesubdirs createallsubdirs ignoreversion
+#ifdef UniWampProfileBundledWebTools
+Source: "..\runtime\tools\composer\*"; DestDir: "{app}\runtime\tools\composer"; Excludes: "cache\*,auth.json,config.json"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\wp-cli\*"; DestDir: "{app}\runtime\tools\wp-cli"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\nodejs\{#BundledNodeVersion}\*"; DestDir: "{app}\runtime\nodejs\{#BundledNodeVersion}"; Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
+
+#ifdef UniWampProfileFullTools
+Source: "..\runtime\tools\git\*"; DestDir: "{app}\runtime\tools\git"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\runtime\tools\mailpit\*"; DestDir: "{app}\runtime\tools\mailpit"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\runtime\tools\redis\*"; DestDir: "{app}\runtime\tools\redis"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\runtime\tools\memcached\*"; DestDir: "{app}\runtime\tools\memcached"; Flags: recursesubdirs createallsubdirs ignoreversion
+#endif
+
+[Registry]
+Root: HKLM64; Subkey: "Software\UniWamp"; ValueType: string; ValueName: "InstallProfile"; ValueData: "{#InstallerProfileName}"; Flags: uninsdeletevalue
+Root: HKLM64; Subkey: "Software\UniWamp"; ValueType: string; ValueName: "InstallVersion"; ValueData: "{#UniWampSemanticVersion}"; Flags: uninsdeletevalue
+Root: HKLM64; Subkey: "Software\UniWamp"; ValueType: string; ValueName: "InstallNumericVersion"; ValueData: "{#UniWampNumericVersion}"; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{group}\UniWamp"; Filename: "{app}\{#MyAppExeName}"
@@ -236,6 +267,270 @@ begin
   end;
 end;
 
+function JoinPath(const Base, Child: string): string;
+begin
+  if Copy(Base, Length(Base), 1) = '\' then
+    Result := Base + Child
+  else
+    Result := Base + '\' + Child;
+end;
+
+function IsSupportedProfileName(const ProfileName: string): Boolean;
+begin
+  Result := (ProfileName = 'PHP82') or (ProfileName = 'PHP83') or
+            (ProfileName = 'PHP84') or (ProfileName = 'PHP85') or
+            (ProfileName = 'Full');
+end;
+
+function IsAllowedProfileTransition(const PreviousProfile, NewProfile: string): Boolean;
+begin
+  Result := False;
+  if not IsSupportedProfileName(NewProfile) then
+    exit;
+  if PreviousProfile = '' then
+  begin
+    Result := True;
+    exit;
+  end;
+  if not IsSupportedProfileName(PreviousProfile) then
+    exit;
+  if PreviousProfile = NewProfile then
+  begin
+    Result := True;
+    exit;
+  end;
+  if PreviousProfile = 'Full' then
+    exit;
+  Result := True;
+end;
+
+function IsValidInstallPath(const Path: string; var ErrorMessage: string): Boolean;
+var
+  I: Integer;
+  Ch: Char;
+  Trimmed: string;
+  Tail: string;
+begin
+  Result := False;
+  ErrorMessage := '';
+
+  if Trim(Path) = '' then
+  begin
+    ErrorMessage := 'Choose an installation folder. An empty path is not supported.';
+    exit;
+  end;
+  if (Copy(Path, 1, 2) = '\\') or (Copy(Path, 1, 2) = '//') then
+  begin
+    ErrorMessage := 'UNC and network paths are not supported. Choose a local fixed drive folder such as C:\UniWamp.';
+    exit;
+  end;
+  if Length(Path) > 240 then
+  begin
+    ErrorMessage := 'The installation path is too long. Use a shorter local path of at most 240 characters.';
+    exit;
+  end;
+  if (Length(Path) < 3) or (Copy(Path, 2, 1) <> ':') or
+     ((Copy(Path, 3, 1) <> '\') and (Copy(Path, 3, 1) <> '/')) then
+  begin
+    ErrorMessage := 'Use an absolute local drive path such as C:\UniWamp. Relative paths are not supported.';
+    exit;
+  end;
+  if Pos(Copy(Path, 1, 1), 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz') = 0 then
+  begin
+    ErrorMessage := 'The installation path must start with a drive letter such as C:\UniWamp.';
+    exit;
+  end;
+
+  for I := 1 to Length(Path) do
+  begin
+    Ch := Path[I];
+    if (Ord(Ch) < 32) or (Ch = '"') or (Ch = '<') or (Ch = '>') or
+       (Ch = '|') or (Ch = '?') or (Ch = '*') then
+    begin
+      ErrorMessage := 'The installation path contains a character Windows does not allow. Remove " < > | ? * and control characters.';
+      exit;
+    end;
+    if (Ch = ':') and (I <> 2) then
+    begin
+      ErrorMessage := 'The installation path may contain a colon only after the drive letter, such as C:\UniWamp.';
+      exit;
+    end;
+  end;
+
+  Trimmed := Path;
+  while (Length(Trimmed) > 3) and
+        ((Copy(Trimmed, Length(Trimmed), 1) = '\') or (Copy(Trimmed, Length(Trimmed), 1) = '/')) do
+    Trimmed := Copy(Trimmed, 1, Length(Trimmed) - 1);
+  if Length(Trimmed) <= 3 then
+  begin
+    ErrorMessage := 'Do not install directly into a drive root. Choose a folder such as C:\UniWamp.';
+    exit;
+  end;
+  Tail := Copy(Trimmed, Length(Trimmed), 1);
+  if (Tail = ' ') or (Tail = '.') then
+  begin
+    ErrorMessage := 'The installation path cannot end with a space or a period. Choose another folder such as C:\UniWamp.';
+    exit;
+  end;
+  for I := 2 to Length(Trimmed) do
+  begin
+    if (Copy(Trimmed, I, 1) = '\') or (Copy(Trimmed, I, 1) = '/') then
+    begin
+      Tail := Copy(Trimmed, I - 1, 1);
+      if (Tail = ' ') or (Tail = '.') then
+      begin
+        ErrorMessage := 'A folder name in the installation path cannot end with a space or a period. Choose another folder.';
+        exit;
+      end;
+    end;
+  end;
+
+  Result := True;
+end;
+
+function PowerShellQuote(const Value: string): string;
+var
+  I: Integer;
+begin
+  Result := '''';
+  for I := 1 to Length(Value) do
+  begin
+    if Copy(Value, I, 1) = '''' then
+      Result := Result + ''''''
+    else
+      Result := Result + Copy(Value, I, 1);
+  end;
+  Result := Result + '''';
+end;
+
+function RunPowerShellCheck(const Script: string): Integer;
+var
+  PsExe: string;
+  ResultCode: Integer;
+begin
+  Result := 99;
+  PsExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if not FileExists(PsExe) then
+    exit;
+  if not Exec(PsExe, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + Script + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    exit;
+  Result := ResultCode;
+end;
+
+function IsLocalFixedDrive(const Path: string; var ErrorMessage: string): Boolean;
+var
+  Script: string;
+  Code: Integer;
+begin
+  Script :=
+    'try { $root=[System.IO.Path]::GetPathRoot(' + PowerShellQuote(Path) + '); ' +
+    '$drive=[System.IO.DriveInfo]::new($root); ' +
+    'if ($drive.DriveType -eq ''Fixed'') { exit 0 } else { exit 2 } } catch { exit 2 }';
+  Code := RunPowerShellCheck(Script);
+  Result := Code = 0;
+  if not Result then
+    ErrorMessage := 'UniWamp must be installed on a local fixed drive. Network, mapped, removable, and virtual locations are not supported. Choose a local folder such as C:\UniWamp.';
+end;
+
+function ExistingAncestor(const Path: string): string;
+var
+  Current: string;
+  Parent: string;
+begin
+  Current := Path;
+  while (Current <> '') and (not DirExists(Current)) do
+  begin
+    Parent := ExtractFileDir(Current);
+    if (Parent = Current) or (Parent = '') then
+      Current := ''
+    else
+      Current := Parent;
+  end;
+  Result := Current;
+end;
+
+function CanWriteExistingDirectory(const Dir: string; var ErrorMessage: string): Boolean;
+var
+  Script: string;
+  Code: Integer;
+begin
+  Script :=
+    'try { $probe=Join-Path ' + PowerShellQuote(Dir) + ' (''.uniwamp-write-test-'' + $PID); ' +
+    '[System.IO.File]::WriteAllText($probe, ''probe''); ' +
+    'Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue; exit 0 } ' +
+    'catch { exit 2 }';
+  Code := RunPowerShellCheck(Script);
+  Result := Code = 0;
+  if not Result then
+    ErrorMessage := 'The installation folder is not writable: ' + Dir + #13#10#13#10 +
+      'Choose a writable local folder or correct its permissions, then run the installer again.';
+end;
+
+function IsFileLocked(const FileName: string): Boolean;
+var
+  Script: string;
+  Code: Integer;
+begin
+  Result := False;
+  if not FileExists(FileName) then
+    exit;
+  Script :=
+    'try { $stream=[System.IO.File]::Open(' + PowerShellQuote(FileName) +
+    ',''Open'',''ReadWrite'',''None''); $stream.Close(); exit 0 } ' +
+    'catch [System.IO.FileNotFoundException] { exit 0 } catch { exit 2 }';
+  Code := RunPowerShellCheck(Script);
+  Result := Code <> 0;
+end;
+
+function FindLockedRuntimeFile(const AppDir: string): string;
+var
+  Candidate: string;
+begin
+  Result := '';
+  Candidate := JoinPath(AppDir, 'UniWamp.exe');
+  if IsFileLocked(Candidate) then
+  begin
+    Result := Candidate;
+    exit;
+  end;
+  Candidate := JoinPath(AppDir, 'runtime\apache\bin\httpd.exe');
+  if IsFileLocked(Candidate) then
+  begin
+    Result := Candidate;
+    exit;
+  end;
+  Candidate := JoinPath(AppDir, 'runtime\mariadb\bin\mariadbd.exe');
+  if IsFileLocked(Candidate) then
+  begin
+    Result := Candidate;
+    exit;
+  end;
+  Candidate := JoinPath(AppDir, 'runtime\php\php82\php.exe');
+  if IsFileLocked(Candidate) then
+  begin
+    Result := Candidate;
+    exit;
+  end;
+  Candidate := JoinPath(AppDir, 'runtime\php\php83\php.exe');
+  if IsFileLocked(Candidate) then
+  begin
+    Result := Candidate;
+    exit;
+  end;
+  Candidate := JoinPath(AppDir, 'runtime\php\php84\php.exe');
+  if IsFileLocked(Candidate) then
+  begin
+    Result := Candidate;
+    exit;
+  end;
+  Candidate := JoinPath(AppDir, 'runtime\php\php85\php.exe');
+  if IsFileLocked(Candidate) then
+  begin
+    Result := Candidate;
+    exit;
+  end;
+end;
+
 function InitializeSetup(): Boolean;
 var
   MessageText: string;
@@ -255,4 +550,109 @@ begin
     'Install or repair the x64 redistributable, then run this installer again.';
 
   MsgBox(MessageText, mbCriticalError, MB_OK);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  ErrorMessage: string;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+  begin
+    if not IsValidInstallPath(ExpandConstant('{app}'), ErrorMessage) then
+    begin
+      MsgBox(ErrorMessage, mbCriticalError, MB_OK);
+      Result := False;
+      exit;
+    end;
+    if not IsLocalFixedDrive(ExpandConstant('{app}'), ErrorMessage) then
+    begin
+      MsgBox(ErrorMessage, mbCriticalError, MB_OK);
+      Result := False;
+      exit;
+    end;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  InstallDir: string;
+  PreviousProfile: string;
+  Ancestor: string;
+  ErrorMessage: string;
+  LockedFile: string;
+begin
+  Result := '';
+  NeedsRestart := False;
+  InstallDir := ExpandConstant('{app}');
+
+  if not IsValidInstallPath(InstallDir, ErrorMessage) then
+  begin
+    Result := ErrorMessage;
+    exit;
+  end;
+  if not IsLocalFixedDrive(InstallDir, ErrorMessage) then
+  begin
+    Result := ErrorMessage;
+    exit;
+  end;
+  Ancestor := ExistingAncestor(InstallDir);
+  if Ancestor = '' then
+  begin
+    Result := 'The selected drive or parent folder does not exist: ' + InstallDir + #13#10#13#10 +
+      'Choose an existing local drive and a writable folder, then run the installer again.';
+    exit;
+  end;
+  if not CanWriteExistingDirectory(Ancestor, ErrorMessage) then
+  begin
+    Result := ErrorMessage;
+    exit;
+  end;
+
+  PreviousProfile := '';
+  if RegQueryStringValue(HKLM64, 'Software\UniWamp', 'InstallProfile', PreviousProfile) then
+  begin
+    if not IsAllowedProfileTransition(PreviousProfile, '{#InstallerProfileName}') then
+    begin
+      if IsSupportedProfileName(PreviousProfile) then
+        Result :=
+          'UniWamp cannot safely change the existing installation from profile "' + PreviousProfile +
+          '" to "{#InstallerProfileName}" in place.' + #13#10#13#10 +
+          'Automatic downgrade from Full to a single-PHP profile is not supported because removing extra runtimes or tools could delete files you changed.'
+      else
+        Result :=
+          'UniWamp cannot safely change the existing installation because the recorded previous profile "' +
+          PreviousProfile + '" is not a supported profile.' + #13#10#13#10 +
+          'The installer will not guess which runtime files are safe to replace when the previous installation identity is unknown.';
+      Result := Result + #13#10#13#10 +
+        'Recovery recommendation: back up your projects and database, uninstall UniWamp from Settings > Apps (config, projects, MariaDB data, certificates, backups, and recovery state are preserved), then run this installer into the same folder. Alternatively run the Full profile to upgrade in place.';
+      exit;
+    end;
+  end;
+
+  if FileExists(JoinPath(InstallDir, 'config\recovery\active-operation.json')) then
+  begin
+    Result :=
+      'UniWamp has an interrupted recovery journal at config\recovery\active-operation.json.' + #13#10#13#10 +
+      'Start UniWamp and let recovery finish, then close UniWamp and run this installer again. The installer will not modify or delete recovery state.';
+    exit;
+  end;
+
+  if FileExists(JoinPath(InstallDir, 'logs\apache.identity')) or
+     FileExists(JoinPath(InstallDir, 'logs\mariadb.identity')) then
+  begin
+    Result :=
+      'UniWamp services still have owned-service identity markers in the logs folder.' + #13#10#13#10 +
+      'Close UniWamp and stop Apache and MariaDB from UniWamp, then run this installer again. The installer never terminates services or removes ownership markers.';
+    exit;
+  end;
+
+  LockedFile := FindLockedRuntimeFile(InstallDir);
+  if LockedFile <> '' then
+  begin
+    Result :=
+      'A UniWamp runtime file is in use or its lock state could not be confirmed:' + #13#10 + LockedFile + #13#10#13#10 +
+      'Close UniWamp, stop Apache and MariaDB, close editors or tools using files in this folder, then run the installer again.';
+    exit;
+  end;
 end;

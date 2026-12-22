@@ -52,15 +52,21 @@ The repo also includes build scripts and verification helpers under `src\`,
 
 ## Build the installers
 
-From the repository root:
+From the repository root, pass the profile (`PHP82`, `PHP83`, `PHP84`, `PHP85`, or `Full`):
 
 ```bat
-cd installer
-build-installer.bat
+installer\build-installer.bat PHP82
 ```
 
-That script rebuilds the application, refreshes the release manifest, and
-compiles the profile-specific Inno Setup packages.
+Use `all` to compile all five active wrappers. The script rebuilds the application first (skip with `UNIWAMP_SKIP_APP_BUILD=1`), then compiles the wrapper with Inno Setup 6 (`ISCC.exe`, located via `UNIWAMP_ISCC`, `ISCC`, Program Files, or `PATH`). Outputs are named from `installer/UniWamp.Version.issinc`, for example `UniWamp-0.2.0-beta-PHP82-x64.exe`.
+
+To run the installer-profile checks without Inno Setup, Delphi, or the redistributable:
+
+```bat
+installer\build-installer.bat validate
+```
+
+The build script does not regenerate `installer/distribution-manifest.json`; see `docs/RELEASE_PROCESS.md`. The legacy `installer/UniWamp.iss`, `UniWamp.Minimum.iss`, and `UniWamp.Standard.iss` entry points are retired and fail with an explicit `#error`.
 
 The installer bundle includes Microsoft's official `vc_redist.x64.exe`
 redistributable so the setup can install the required Visual C++ runtime when

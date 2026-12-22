@@ -1,3 +1,2 @@
-#define InstallerProfileName "Php84"
-#define InstallerProfilePhp84
+#define InstallerProfileName "PHP84"
 #include "UniWamp.Common.issinc"

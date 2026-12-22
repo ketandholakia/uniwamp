@@ -225,43 +225,46 @@ The repo includes profile-specific Inno Setup scripts:
 - `installer/UniWamp.Php85.iss`
 - `installer/UniWamp.Full.iss`
 
-To build the installer on a machine with Delphi and Inno Setup installed:
+To build an installer on a machine with Delphi and Inno Setup 6 installed, pass the profile:
 
-1. Build the app so `src\tmpbuild\bin\UniWamp.exe` exists.
-2. Run `installer\build-installer.bat`.
+```bat
+installer\build-installer.bat PHP82
+installer\build-installer.bat PHP83
+installer\build-installer.bat PHP84
+installer\build-installer.bat PHP85
+installer\build-installer.bat Full
+installer\build-installer.bat all
+```
 
-The build script generates five installer files:
+The script rebuilds `src\tmpbuild\bin\UniWamp.exe` first (set `UNIWAMP_SKIP_APP_BUILD=1` to skip the app build), then compiles the selected profile wrapper with `ISCC.exe`. It locates Inno Setup through `UNIWAMP_ISCC`, `ISCC`, `Program Files\Inno Setup 6`, or `PATH`. It does not regenerate `installer\distribution-manifest.json`.
 
-- `UniWamp-Php82-Setup-v0.2.0-beta.exe`
-- `UniWamp-Php83-Setup-v0.2.0-beta.exe`
-- `UniWamp-Php84-Setup-v0.2.0-beta.exe`
-- `UniWamp-Php85-Setup-v0.2.0-beta.exe`
-- `UniWamp-Full-Setup-v0.2.0-beta.exe`
+The output names come from the version in `installer/UniWamp.Version.issinc`:
+
+- `UniWamp-0.2.0-beta-PHP82-x64.exe`
+- `UniWamp-0.2.0-beta-PHP83-x64.exe`
+- `UniWamp-0.2.0-beta-PHP84-x64.exe`
+- `UniWamp-0.2.0-beta-PHP85-x64.exe`
+- `UniWamp-0.2.0-beta-Full-x64.exe`
+
+To validate the installer profiles without ISCC, Delphi, or the redistributable:
+
+```bat
+installer\build-installer.bat validate
+```
 
 Profile scope:
 
-- Php82: Apache, MariaDB, PHP 82, plus bundled Composer, WP-CLI, and the Node.js runtime
-- Php83: Apache, MariaDB, PHP 83, plus bundled Composer, WP-CLI, and the Node.js runtime
-- Php84: Apache, MariaDB, PHP 84, plus bundled Composer, WP-CLI, and the Node.js runtime
-- Php85: Apache, MariaDB, PHP 85, plus bundled Composer, WP-CLI, and the Node.js runtime
-- Full: Apache, MariaDB, PHP 82/83/84/85, bundled Composer, WP-CLI, the Node.js runtime, and the bundled developer tools
+- PHP82: Apache, MariaDB, PHP 8.2, plus bundled Composer, WP-CLI, and the Node.js runtime
+- PHP83: Apache, MariaDB, PHP 8.3, plus bundled Composer, WP-CLI, and the Node.js runtime
+- PHP84: Apache, MariaDB, PHP 8.4, plus bundled Composer, WP-CLI, and the Node.js runtime
+- PHP85: Apache, MariaDB, PHP 8.5, plus bundled Composer, WP-CLI, and the Node.js runtime
+- Full: Apache, MariaDB, PHP 8.2/8.3/8.4/8.5, bundled Composer, WP-CLI, the Node.js runtime, and the bundled developer tools (Git, Mailpit, Redis, memcached)
 - All installer profiles also include bundled PuTTY PSFTP for manual password-auth SFTP workflows.
 
-Each profile-specific script includes the same shared payload rules from `installer/UniWamp.Common.issinc`.
+Each profile-specific wrapper defines only `InstallerProfileName` and includes the shared payload rules from `installer/UniWamp.Common.issinc`. The legacy entry points `installer/UniWamp.iss`, `installer/UniWamp.Minimum.iss`, and `installer/UniWamp.Standard.iss` are retired and fail with an explicit `#error`. There is no PHP 7.4 profile.
 
 The installer packages the portable app tree into a user-writable install folder and creates the runtime directories UniWamp needs on first launch.
-MariaDB system tables are generated on the first MariaDB start instead of being shipped in the installer payload.
-
-To build the installers:
-
-```bat
-cd installer
-build-installer.bat
-```
-
-That script rebuilds `src\tmpbuild\bin\UniWamp.exe`, refreshes
-`installer\distribution-manifest.json`, and then compiles the profile-specific
-Inno Setup installers.
+MariaDB system tables are generated on the first MariaDB start instead of being shipped in the installer payload. Existing configuration, database data, projects, templates, certificates, backups, and recovery state are preserved on install, upgrade, and uninstall.
 
 ## Update Model
 
