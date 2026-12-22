@@ -95,7 +95,8 @@ changed.
 ## Checkpoint
 
 - Branch: `main`; parent: `5965732d4fc5e74c3c69b689c9235986870b9dae`. The BR08-B checkpoint commit
-  is local only (not pushed or tagged); its SHA is recorded in `register.md`.
+  is `5496f8dfa989ee52e927320c7f19e186742130b2` (local only, not pushed or tagged); this SHA is
+  also recorded in `register.md`.
 - Working tree scope: installer sources, verifier script, BR08-B/BR08-A-linked docs, register and
   native qualification; `installer/distribution-manifest.json` unchanged; no production Delphi
   source changed.

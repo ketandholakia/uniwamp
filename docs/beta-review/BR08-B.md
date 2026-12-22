@@ -3,6 +3,7 @@
 Date: 2026-12-22. Branch: `main`.
 BR08-A checkpoint (pre-existing local commit, not pushed):
 `5965732d4fc5e74c3c69b689c9235986870b9dae`
+BR08-B local checkpoint (not pushed): `5496f8dfa989ee52e927320c7f19e186742130b2`
 (`docs(br08-a): checkpoint approved installer audit and decisions`).
 BR08-B changes form a separate local checkpoint commit on `main` for operator review; nothing was pushed, tagged, signed, or published.
 
