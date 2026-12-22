@@ -220,9 +220,29 @@ installer compilation is not reported as passed.
 Finding disposition for the BR08 section:
 
 - BR08/22 (profiles/payload): addressed in source by active profile wrappers and payload selection; native compilation and inventory deferred (`NQ-46`, `NQ-47`).
-- BR08/23 (licence text and manifest depth): untouched in BR08-B by operator scope; manifest regeneration and independent approved input inventory belong to BR08-C.
+- BR08/23 (licence text and manifest depth): untouched in BR08-B by operator scope; manifest regeneration and independent approved input inventory belong to BR08-C. BR08-C1 update (2026-12-22): dependency inventory, schema, observation and approval-gate tooling are in place; all 24 components remain PENDING, so BR08/23 remains **OPEN** until the complete integrity pipeline is qualified.
 - BR08/24 (beta bootstrap scripts): not in BR08-B scope; no script was run.
 - BR08/25 (version identity/docs consistency): installer version source, output names, README, `docs/installation.md`, `docs/RELEASE_PROCESS.md` aligned to `0.2.0-beta`; tracked manifest (`v0.2.0-alpha`), historical release notes and tags remain unchanged for BR08-C/operator decision (`NQ-55`).
 
 See `BR08-B.md`, `BR08-B-profile-matrix.md`, `BR08-B-upgrade-policy.md`,
 `BR08-B-test-matrix.md`, `BR08-B-exit-review.md`.
+
+## BR08-C1 — Dependency inventory and provenance (BR08/23 status update)
+
+Status date: 2026-12-23 (R1 reconciliation). Base HEAD: `dcfce4431972e273a42a1b34d2efa11e94d5a3e2`.
+BR08-C1-R1 changes are uncommitted for operator review until the checkpoint commit.
+
+Verdict: **BR08-C1 SOURCE COMPLETE — DEPENDENCY APPROVALS PENDING**
+
+| Area | Status | Evidence |
+|---|---|---|
+| Dependency schema and inventory | SOURCE COMPLETE — APPROVALS PENDING | `installer/integrity/dependencies.schema.json` (draft-07, `schemaVersion` `1.1`, accepts legacy `1.0`; lifecycle `ACTIVE`/`RETIRED`); `installer/integrity/dependencies.json` with 24 records (23 active: 20 required, 3 Full-only optional, `UNKNOWN` versions 0; 1 retired Memcached); all 23 active technical and redistribution `PENDING`; `expectedSize` and `expectedSha256` null |
+| Local observation and comparison tooling | VERIFIED (synthetic + production observation) | `scripts/Get-UniWampDependencyInventory.ps1`: read-only, deterministic, exit 0 on the workspace (23 active components present, 1 retired excluded); `scripts/Test-UniWampDependencies.ps1`: Inventory exit 0, Compare `All`/Full 69 pending and PHP82–85 51 pending, Eligibility 182/46/34 pending, 0 errors and 0 warnings for every profile; `scripts/verify-br08-dependencies.ps1` 43 found/43 passed/0 failed exit 0 |
+| Approval tracker | OPEN — PENDING | `docs/beta-review/inventory/BR08-dependency-approvals.csv` (24 rows): independently approved 0, local-observation-only 23, retired 1, missing independent provenance 23, missing verified redistribution evidence 23 |
+| BR08/23 disposition | **OPEN** | Dependencies are not independently approved; no profile is release-eligible; VC++ redistribution-terms evidence and operator approval for all 23 active components remain operator actions; Memcached is RETIRED with history retained; keep BR08/23 open until the complete integrity pipeline is qualified |
+| BR08-C2 eligibility | NOT ELIGIBLE / NOT STARTED | BR08-C2 is outside BR08-C1 boundaries and blocked while approvals are pending and BR08/23 is open |
+| Existing manifest and installer preservation | VERIFIED UNCHANGED (manifest) / UPDATED (Memcached retirement) | `installer/distribution-manifest.json` unchanged (`f0261925cd3f7091df1478d4dc9a7f931aa041005c2bdc59a7687c892e90c16d`); BR08-B verifier 30/30 and negative controls 43/43 exit 0; `installer/build-installer.bat validate` 30/30 exit 0; `src/tests/UniWampTests.exe` 361/361 exit 0; `git diff --check` exit 0 |
+
+See `BR08-C1.md`, `BR08-C1-dependency-model.md`, `BR08-C1-provenance-policy.md`,
+`BR08-C1-profile-coverage.md`, `BR08-C1-test-matrix.md`, `BR08-C1-version-evidence.md`,
+`BR08-C1-R1-exit-review.md`, `BR08-C1-exit-review.md`, `inventory/BR08-dependency-approvals.csv`.

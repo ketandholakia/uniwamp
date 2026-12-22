@@ -26,7 +26,7 @@ All profiles share:
 | PHP83 | `installer/UniWamp.Php83.iss` | `UniWamp-0.2.0-beta-PHP83-x64` | `runtime\php\php83` | Composer, WP-CLI, Node.js | None |
 | PHP84 | `installer/UniWamp.Php84.iss` | `UniWamp-0.2.0-beta-PHP84-x64` | `runtime\php\php84` | Composer, WP-CLI, Node.js | None |
 | PHP85 | `installer/UniWamp.Php85.iss` | `UniWamp-0.2.0-beta-PHP85-x64` | `runtime\php\php85` | Composer, WP-CLI, Node.js | None |
-| Full | `installer/UniWamp.Full.iss` | `UniWamp-0.2.0-beta-Full-x64` | `php82`, `php83`, `php84`, `php85` | Composer, WP-CLI, Node.js | Git, Mailpit, Redis, memcached |
+| Full | `installer/UniWamp.Full.iss` | `UniWamp-0.2.0-beta-Full-x64` | `php82`, `php83`, `php84`, `php85` | Composer, WP-CLI, Node.js | Git, Mailpit, Redis (memcached retired by BR08-C1-R1 operator decision, 2026-12-23) |
 
 Inno Setup appends `.exe` to `OutputBaseFilename`, producing
 `UniWamp-0.2.0-beta-<PROFILE>-x64.exe`. No other active wrapper is discovered
@@ -34,7 +34,8 @@ by the verifier.
 
 Common tool versions come from the existing installer macros and payload
 trees: Composer 2.10.2, WP-CLI 2.12.0, Node.js 22.23.1; Full adds the existing
-Git 2.55.0, Mailpit 1.30.4, Redis 8.8.0 and memcached payloads.
+Git 2.55.0, Mailpit 1.30.4 and Redis 8.8.0 payloads; Memcached was retired from the initial beta
+payload by BR08-C1-R1 (operator decision 2026-12-23; runtime launcher support unchanged).
 
 ## Retired wrappers
 

@@ -126,7 +126,6 @@ Name: "{app}\runtime\tools\putty"
 Name: "{app}\runtime\tools\wp-cli"
 Name: "{app}\runtime\tools\mailpit"
 Name: "{app}\runtime\tools\redis"
-Name: "{app}\runtime\tools\memcached"
 Name: "{app}\runtime\tools\winscp"
 Name: "{app}\runtime\nodejs"
 Name: "{app}\runtime\tools\lite-xl"
@@ -176,7 +175,6 @@ Source: "..\runtime\nodejs\{#BundledNodeVersion}\*"; DestDir: "{app}\runtime\nod
 Source: "..\runtime\tools\git\*"; DestDir: "{app}\runtime\tools\git"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\mailpit\*"; DestDir: "{app}\runtime\tools\mailpit"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\redis\*"; DestDir: "{app}\runtime\tools\redis"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\runtime\tools\memcached\*"; DestDir: "{app}\runtime\tools\memcached"; Flags: recursesubdirs createallsubdirs ignoreversion
 #endif
 
 [Registry]

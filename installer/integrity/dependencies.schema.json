@@ -1,0 +1,184 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://uniwamp.local/schemas/dependencies-1.1.json",
+  "title": "UniWamp Dependency Inventory",
+  "description": "Versioned authoritative dependency/provenance inventory for UniWamp installer payloads. Observed local hashes are kept out of this document and recorded only by the observation tool. Schema 1.1 adds optional lifecycleStatus (ACTIVE|RETIRED) and retirementReason; retired components stay in the historical inventory but must not map to an active profile or payload.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "inventoryVersion",
+    "releaseCandidate",
+    "supportedProfiles",
+    "components"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "enum": ["1.0", "1.1"] },
+    "inventoryVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+    "releaseCandidate": { "type": "string", "minLength": 1 },
+    "supportedProfiles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/profileName" }
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/component" }
+    }
+  },
+  "definitions": {
+    "profileName": {
+      "type": "string",
+      "enum": ["PHP82", "PHP83", "PHP84", "PHP85", "Full"]
+    },
+    "approvalStatus": {
+      "type": "string",
+      "enum": ["PENDING", "APPROVED", "REJECTED", "RETIRED"]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$"
+    },
+    "repoRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "componentId",
+        "displayName",
+        "componentVersion",
+        "architecture",
+        "category",
+        "applicableProfiles",
+        "required",
+        "sourcePublisher",
+        "sourceUrl",
+        "sourceArtifact",
+        "artifactType",
+        "primaryArtifact",
+        "expectedSize",
+        "expectedSha256",
+        "verificationMethod",
+        "provenanceEvidence",
+        "approvalStatus",
+        "redistributionStatus",
+        "licenseIdentifier",
+        "licenseEvidence",
+        "payloadMapping"
+      ],
+      "properties": {
+        "componentId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+        "displayName": { "type": "string", "minLength": 1 },
+        "componentVersion": { "type": "string", "minLength": 1 },
+        "architecture": { "type": "string", "enum": ["x64", "x86", "any", "unknown"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "application",
+            "prerequisite",
+            "runtime",
+            "database",
+            "web-server",
+            "tool",
+            "repository-content",
+            "asset"
+          ]
+        },
+        "lifecycleStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "RETIRED"],
+          "default": "ACTIVE"
+        },
+        "retirementReason": { "type": ["string", "null"] },
+        "applicableProfiles": {
+          "type": "array",
+          "minItems": 0,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/profileName" }
+        },
+        "required": { "type": "boolean" },
+        "sourcePublisher": { "type": ["string", "null"] },
+        "sourceUrl": { "type": ["string", "null"] },
+        "sourceArtifact": { "$ref": "#/definitions/repoRelativePath" },
+        "artifactType": { "type": "string", "enum": ["file", "directory", "phar", "placeholder"] },
+        "primaryArtifact": {
+          "oneOf": [
+            { "$ref": "#/definitions/repoRelativePath" },
+            { "type": "null" }
+          ]
+        },
+        "expectedSize": { "type": ["integer", "null"], "minimum": 0 },
+        "expectedSha256": {
+          "oneOf": [
+            { "$ref": "#/definitions/sha256" },
+            { "type": "null" }
+          ]
+        },
+        "verificationMethod": {
+          "type": "string",
+          "enum": ["single-file-sha256", "directory-tree-sha256", "archive-sha256"]
+        },
+        "provenanceEvidence": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "approvalStatus": { "$ref": "#/definitions/approvalStatus" },
+        "redistributionStatus": { "$ref": "#/definitions/approvalStatus" },
+        "licenseIdentifier": { "type": ["string", "null"] },
+        "licenseEvidence": { "type": ["string", "null"] },
+        "payloadMapping": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["profiles", "sourcePath", "targetPath", "excludePatterns"],
+          "properties": {
+            "profiles": {
+              "type": "array",
+              "minItems": 0,
+              "uniqueItems": true,
+              "items": { "$ref": "#/definitions/profileName" }
+            },
+            "sourcePath": { "$ref": "#/definitions/repoRelativePath" },
+            "targetPath": {
+              "type": "string",
+              "minLength": 5,
+              "pattern": "^\\{(app|tmp)\\}(/[A-Za-z0-9._-]+)*$"
+            },
+            "excludePatterns": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "lifecycleStatus": { "const": "RETIRED" } },
+            "required": ["lifecycleStatus"]
+          },
+          "then": {
+            "required": ["retirementReason"],
+            "properties": {
+              "required": { "const": false },
+              "retirementReason": { "type": "string", "minLength": 1 },
+              "applicableProfiles": { "maxItems": 0 },
+              "payloadMapping": { "properties": { "profiles": { "maxItems": 0 } } }
+            }
+          },
+          "else": {
+            "properties": {
+              "applicableProfiles": { "minItems": 1 },
+              "payloadMapping": { "properties": { "profiles": { "minItems": 1 } } }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

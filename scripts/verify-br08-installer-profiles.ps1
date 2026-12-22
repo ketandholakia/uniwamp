@@ -572,7 +572,7 @@ function Test-SingleProfile {
         }
       }
     }
-    foreach ($tool in @('git', 'mailpit', 'redis', 'memcached')) {
+    foreach ($tool in @('git', 'mailpit', 'redis')) {
       $toolEntries = @(Get-SourceEntriesMatching -Parsed $sim.Parsed -Regex ("(?i)runtime\\tools\\" + $tool + "\\"))
       if ($toolEntries.Count -ne 1) {
         Add-Error $errors ("T06: Full must select tool {0} exactly once (found {1})" -f $tool, $toolEntries.Count)
@@ -620,7 +620,7 @@ function Test-SingleProfile {
   if (@(Get-SourceEntriesMatching -Parsed $sim.Parsed -Regex '(?i)runtime\\nodejs\\').Count -ne 1) {
     Add-Error $errors ("{0}: {1} must include the bundled Node.js runtime exactly once" -f $prefix, $Spec.Name)
   }
-  foreach ($tool in @('git', 'mailpit', 'redis', 'memcached')) {
+  foreach ($tool in @('git', 'mailpit', 'redis')) {
     if (@(Get-SourceEntriesMatching -Parsed $sim.Parsed -Regex ("(?i)runtime\\tools\\" + $tool + "\\")).Count -gt 0) {
       Add-Error $errors ("{0}: {1} must not include Full-only tool {2}" -f $prefix, $Spec.Name, $tool)
     }
@@ -1049,7 +1049,14 @@ function Test-T17 {
   $errors = New-Object System.Collections.ArrayList
   $installerDir = Join-Path $Root 'installer'
   $expectedSingle = @('composer', 'wp-cli')
-  $expectedFullOnly = @('git', 'mailpit', 'redis', 'memcached')
+  $expectedFullOnly = @('git', 'mailpit', 'redis')
+  $retiredTools = @('memcached')
+  $commonText = [System.IO.File]::ReadAllText((Join-Path $installerDir 'UniWamp.Common.issinc'))
+  foreach ($retired in $retiredTools) {
+    if ($commonText -match ('(?i)runtime\\tools\\' + [regex]::Escape($retired))) {
+      Add-Error $errors ("T17: retired tool {0} must not appear in installer payload inputs" -f $retired)
+    }
+  }
   foreach ($spec in $ProfileSpecs) {
     $sim = Get-ProfileSimulation -Root $Root -Spec $spec
     foreach ($tool in $expectedSingle) {
@@ -1775,6 +1782,19 @@ if ($NegativeControls) {
         [System.IO.File]::WriteAllText($path, $text)
       };
       Check = { param($r) Test-T28 -Root $r }
+    },
+    @{
+      Id = 'BR08B-NC13'; Description = 'T17 retired Memcached payload reintroduced into Full';
+      Mutate = {
+        param($r)
+        $path = Join-Path $r 'installer\UniWamp.Common.issinc'
+        $text = [System.IO.File]::ReadAllText($path)
+        $anchor = 'Source: "..\runtime\tools\redis\*"; DestDir: "{app}\runtime\tools\redis"; Flags: recursesubdirs createallsubdirs ignoreversion'
+        $injected = "Source: `"..\runtime\tools\memcached\*`"; DestDir: `"{app}\runtime\tools\memcached`"; Flags: recursesubdirs createallsubdirs ignoreversion"
+        $text = $text.Replace($anchor, $anchor + "`r`n" + $injected)
+        [System.IO.File]::WriteAllText($path, $text)
+      };
+      Check = { param($r) Test-T17 -Root $r }
     }
   )
 

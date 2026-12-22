@@ -258,7 +258,7 @@ Profile scope:
 - PHP83: Apache, MariaDB, PHP 8.3, plus bundled Composer, WP-CLI, and the Node.js runtime
 - PHP84: Apache, MariaDB, PHP 8.4, plus bundled Composer, WP-CLI, and the Node.js runtime
 - PHP85: Apache, MariaDB, PHP 8.5, plus bundled Composer, WP-CLI, and the Node.js runtime
-- Full: Apache, MariaDB, PHP 8.2/8.3/8.4/8.5, bundled Composer, WP-CLI, the Node.js runtime, and the bundled developer tools (Git, Mailpit, Redis, memcached)
+- Full: Apache, MariaDB, PHP 8.2/8.3/8.4/8.5, bundled Composer, WP-CLI, the Node.js runtime, and the bundled developer tools (Git, Mailpit, Redis); memcached is retired from the initial beta payload
 - All installer profiles also include bundled PuTTY PSFTP for manual password-auth SFTP workflows.
 
 Each profile-specific wrapper defines only `InstallerProfileName` and includes the shared payload rules from `installer/UniWamp.Common.issinc`. The legacy entry points `installer/UniWamp.iss`, `installer/UniWamp.Minimum.iss`, and `installer/UniWamp.Standard.iss` are retired and fail with an explicit `#error`. There is no PHP 7.4 profile.
