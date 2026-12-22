@@ -40,7 +40,8 @@ type
     function SelectedPhpExe: string;
     function SelectedNodeExe: string;
     function ApacheExe: string;
-    function PhpCliPrefix(const PhpExe: string): string;
+    function TryPhpCliPrefix(const PhpExe, WorkingDirectory: string;
+      out Prefix, ErrorMessage: string): Boolean;
     function MariaDbAdminExe: string;
     function MariaDbClientExe: string;
     function DatabasePort: Integer;
@@ -68,6 +69,10 @@ type
     function SelectedMariaDbVersion: string;
     function SelectedApacheVersion: string;
     class function ValidateStepCredentialPolicy(const Step: TScriptStep): string; static;
+    class function IsAsciiPath(const Value: string): Boolean; static;
+    class function RelativePathBetween(const BaseDirectory, TargetPath: string): string; static;
+    class function BuildPhpConfigArgument(const IniFile, ExtDir, WorkingDirectory: string;
+      out Argument: string): Boolean; static;
     function ValidateRequirements(const Item: TScriptCatalogItem;
       const CreateDatabase: Boolean): TScriptPreflightResult;
     function Execute(const Item: TScriptCatalogItem; const ProjectName: string;
@@ -139,9 +144,14 @@ begin
 end;
 
 function TScriptEngine.SelectedPhpVersion: string;
+var
+  Prefix: string;
+  PrefixError: string;
 begin
-  Result := ProbeVersion(SelectedPhpExe, '-r "echo PHP_VERSION;"', FPaths.AppRoot,
-    PhpCliPrefix(SelectedPhpExe));
+  Result := '';
+  if not TryPhpCliPrefix(SelectedPhpExe, FPaths.AppRoot, Prefix, PrefixError) then
+    Exit;
+  Result := ProbeVersion(SelectedPhpExe, '-r "echo PHP_VERSION;"', FPaths.AppRoot, Prefix);
 end;
 
 function TScriptEngine.SelectedPhpExe: string;
@@ -246,20 +256,123 @@ begin
   Result := ProbeVersion(MariaDbClientExe, '--version', FPaths.MariaDbBinDir);
 end;
 
-function TScriptEngine.PhpCliPrefix(const PhpExe: string): string;
+class function TScriptEngine.IsAsciiPath(const Value: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(Value) do
+    if (Ord(Value[I]) < 32) or (Ord(Value[I]) > 126) then
+      Exit(False);
+  Result := True;
+end;
+
+class function TScriptEngine.RelativePathBetween(const BaseDirectory,
+  TargetPath: string): string;
+var
+  Base, Target, BaseRoot, TargetRoot: string;
+  BaseParts, TargetParts: TArray<string>;
+  Common, I: Integer;
+begin
+  Result := '';
+  if (BaseDirectory = '') or (TargetPath = '') then
+    Exit;
+  Base := TPath.GetFullPath(BaseDirectory);
+  Target := TPath.GetFullPath(TargetPath);
+  BaseRoot := TPath.GetPathRoot(Base);
+  TargetRoot := TPath.GetPathRoot(Target);
+  if (BaseRoot = '') or not SameText(BaseRoot, TargetRoot) then
+    Exit;
+  if Length(Base) > Length(BaseRoot) then
+    Base := ExcludeTrailingPathDelimiter(Base);
+  if Length(Target) > Length(TargetRoot) then
+    Target := ExcludeTrailingPathDelimiter(Target);
+  BaseParts := SplitString(Copy(Base, Length(BaseRoot) + 1, MaxInt), PathDelim);
+  TargetParts := SplitString(Copy(Target, Length(TargetRoot) + 1, MaxInt), PathDelim);
+  Common := 0;
+  while (Common < Length(BaseParts)) and (Common < Length(TargetParts)) and
+    SameText(BaseParts[Common], TargetParts[Common]) do
+    Inc(Common);
+  for I := Common to High(BaseParts) do
+    if BaseParts[I] <> '' then
+      Result := Result + PathDelim + '..';
+  for I := Common to High(TargetParts) do
+    if TargetParts[I] <> '' then
+      Result := Result + PathDelim + TargetParts[I];
+  if (Length(Result) > 0) and (Result[1] = PathDelim) then
+    Delete(Result, 1, 1);
+end;
+
+class function TScriptEngine.BuildPhpConfigArgument(const IniFile, ExtDir,
+  WorkingDirectory: string; out Argument: string): Boolean;
+var
+  ConfigPath: string;
+  RelativePath: string;
+begin
+  Result := False;
+  Argument := '';
+  if IniFile <> '' then
+    ConfigPath := IniFile
+  else
+    ConfigPath := ExtDir;
+  if ConfigPath = '' then
+    Exit;
+  if IsAsciiPath(ConfigPath) then
+    RelativePath := ''
+  else
+  begin
+    RelativePath := RelativePathBetween(WorkingDirectory, ConfigPath);
+    if (RelativePath = '') or not IsAsciiPath(RelativePath) then
+      Exit;
+  end;
+  if IniFile <> '' then
+  begin
+    if RelativePath = '' then
+      Argument := Format('-c "%s"', [ConfigPath])
+    else
+      Argument := Format('-c "%s"', [RelativePath]);
+  end
+  else
+  begin
+    if RelativePath = '' then
+      Argument := Format('-d extension_dir="%s" -d extension=php_openssl.dll', [ConfigPath])
+    else
+      Argument := Format('-d extension_dir="%s" -d extension=php_openssl.dll', [RelativePath]);
+  end;
+  Result := True;
+end;
+
+function TScriptEngine.TryPhpCliPrefix(const PhpExe, WorkingDirectory: string;
+  out Prefix, ErrorMessage: string): Boolean;
 var
   IniFile: string;
   ExtDir: string;
 begin
-  Result := '';
+  Prefix := '';
+  ErrorMessage := '';
   if PhpExe = '' then
-    Exit;
+    Exit(True);
   IniFile := FPaths.ActivePhpIniFile;
   ExtDir := IncludeTrailingPathDelimiter(ExtractFilePath(PhpExe)) + 'ext';
   if TFile.Exists(IniFile) then
-    Result := Format('-c "%s"', [IniFile])
-  else if TDirectory.Exists(ExtDir) then
-    Result := Format('-d extension_dir="%s" -d extension=php_openssl.dll', [ExtDir]);
+  begin
+    if BuildPhpConfigArgument(IniFile, '', WorkingDirectory, Prefix) then
+      Exit(True);
+    ErrorMessage := Format('The PHP configuration "%s" cannot be loaded safely by the Windows ' +
+      'PHP CLI from working directory "%s". Use an ASCII-only installation and project path, ' +
+      'or move the generated configuration so its relative path uses only ASCII characters.',
+      [IniFile, WorkingDirectory]);
+    Exit(False);
+  end;
+  if TDirectory.Exists(ExtDir) then
+  begin
+    if BuildPhpConfigArgument('', ExtDir, WorkingDirectory, Prefix) then
+      Exit(True);
+    ErrorMessage := Format('The PHP extension directory "%s" cannot be loaded safely by the ' +
+      'Windows PHP CLI from working directory "%s". Use an ASCII-only installation and project path.',
+      [ExtDir, WorkingDirectory]);
+    Exit(False);
+  end;
+  Result := True;
 end;
 
 function TScriptEngine.MariaDbAdminExe: string;
@@ -656,6 +769,8 @@ var
   PolicyError: string;
   PromptSecret: string;
   PromptOk: Boolean;
+  PhpPrefix: string;
+  PhpPrefixError: string;
 begin
   Output := '';
   Result := False;
@@ -753,7 +868,14 @@ begin
       end;
     end;
     if SameText(ExtractFileName(ExecutablePath), 'php.exe') then
-      Arguments := Trim(PhpCliPrefix(ExecutablePath) + ' ' + Arguments);
+    begin
+      if not TryPhpCliPrefix(ExecutablePath, WorkingDirectory, PhpPrefix, PhpPrefixError) then
+      begin
+        Output := PhpPrefixError;
+        Exit(False);
+      end;
+      Arguments := Trim(PhpPrefix + ' ' + Arguments);
+    end;
     Session := TProcessManager.StartInteractive(ExecutablePath, Arguments, WorkingDirectory, OnOutput, StartError);
     if not Assigned(Session) then
     begin

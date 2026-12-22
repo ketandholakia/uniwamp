@@ -4,52 +4,56 @@ interface
 
 uses
   Winapi.Windows,
-  System.StrUtils,
   System.SysUtils,
   System.Classes,
   System.IOUtils,
   System.Generics.Collections,
-
-  Core.UniWamp.Paths,
-  Core.UniWamp.AtomicFile,
   Core.UniWamp.Config,
   Core.UniWamp.Interfaces,
-  Core.UniWamp.ProcessManager,
-  Core.UniWamp.Security;
+  Core.UniWamp.Paths,
+  Core.UniWamp.PortableFiles;
 
 type
+  THostsFileWriteProc = procedure(const FileName: string; const Content: TBytes;
+    const BackupFileName: string) of object;
+
+  THostsManagedRegionState = record
+    FilePath: string;
+    Exists: Boolean;
+    Raw: string;
+    HadManagedBlock: Boolean;
+    ManagedBlock: string;
+    Prefix: string;
+    Suffix: string;
+  end;
+
   THostsFileService = class(TInterfacedObject, IHostsFileService)
   private
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
     FHostsFilePathOverride: string;
+    FBeforeReplaceVerify: TProc;
+    FWriteOverride: THostsFileWriteProc;
+    FRestoreWriteOverride: THostsFileWriteProc;
+    function ReadRawHosts(out Raw: string; out Exists: Boolean): Boolean;
+    function AnalyzeManagedRegion(const Raw: string; out HadManagedBlock: Boolean;
+      out ManagedBlock, Prefix, Suffix, Malformed: string): Boolean;
   public
     function HostsFilePath: string;
+    property BeforeReplaceVerify: TProc read FBeforeReplaceVerify write FBeforeReplaceVerify;
+    property WriteOverride: THostsFileWriteProc read FWriteOverride write FWriteOverride;
+    property RestoreWriteOverride: THostsFileWriteProc read FRestoreWriteOverride write FRestoreWriteOverride;
     constructor Create(const Paths: TAppPaths; Config: TUniWampConfig;
       const AHostsFilePathOverride: string = '');
     function SyncHostsFile(out ErrorMessage: string): Boolean;
     function RenderManagedHostsBlock: string;
+    function CaptureManagedRegion(out State: THostsManagedRegionState;
+      out ErrorMessage: string): Boolean;
+    function RestoreManagedRegion(const PriorState, WrittenState: THostsManagedRegionState;
+      out Conflict: Boolean; out ErrorMessage: string): Boolean;
   end;
 
 implementation
-
-function THostsFileService.HostsFilePath: string;
-var
-  SystemRoot: string;
-  ConfiguredHostsFile: string;
-begin
-  if FHostsFilePathOverride <> '' then
-    Exit(FHostsFilePathOverride);
-  ConfiguredHostsFile := GetEnvironmentVariable('UNIWAMP_HOSTS_FILE');
-  if Trim(ConfiguredHostsFile) <> '' then
-    Exit(ConfiguredHostsFile);
-
-  SystemRoot := GetEnvironmentVariable('SystemRoot');
-  if SystemRoot = '' then
-    SystemRoot := 'C:\Windows';
-  Result := TPath.Combine(SystemRoot, 'System32\drivers\etc\hosts');
-end;
-
 
 const
   ManagedHostsBeginMarker = '# BEGIN UniWamp Managed Hosts';
@@ -64,61 +68,32 @@ begin
   FHostsFilePathOverride := AHostsFilePathOverride;
 end;
 
-function THostsFileService.SyncHostsFile(out ErrorMessage: string): Boolean;
+function THostsFileService.HostsFilePath: string;
 var
-  HostsPath: string;
-  BackupPath: string;
-  HostsText: string;
-  StartPos: Integer;
-  EndPos: Integer;
-  ManagedBlock: string;
-  function IsAccessDenied(const E: Exception): Boolean;
-  begin
-    Result := (E is EOSError) and (EOSError(E).ErrorCode = ERROR_ACCESS_DENIED);
-  end;
+  ConfiguredHostsFile, SystemRoot: string;
 begin
-  Result := False;
-  ErrorMessage := '';
-  HostsPath := HostsFilePath;
-  BackupPath := HostsPath + '.bak';
-  ManagedBlock := RenderManagedHostsBlock;
+  if FHostsFilePathOverride <> '' then
+    Exit(FHostsFilePathOverride);
+  ConfiguredHostsFile := GetEnvironmentVariable('UNIWAMP_HOSTS_FILE');
+  if Trim(ConfiguredHostsFile) <> '' then
+    Exit(ConfiguredHostsFile);
+  SystemRoot := GetEnvironmentVariable('SystemRoot');
+  if SystemRoot = '' then
+    SystemRoot := 'C:\Windows';
+  Result := TPath.Combine(SystemRoot, 'System32\drivers\etc\hosts');
+end;
 
-  try
-    if FileExists(HostsPath) then
-      HostsText := TFile.ReadAllText(HostsPath, TEncoding.ASCII)
-    else
-      HostsText := '';
-
-    StartPos := Pos(ManagedHostsBeginMarker, HostsText);
-    if StartPos > 0 then
-    begin
-      EndPos := PosEx(ManagedHostsEndMarker, HostsText, StartPos);
-      if (EndPos > 0) and (EndPos >= StartPos) then
-      begin
-        EndPos := EndPos + Length(ManagedHostsEndMarker);
-        while (EndPos <= Length(HostsText)) and CharInSet(HostsText[EndPos], [#13, #10]) do
-          Inc(EndPos);
-        Delete(HostsText, StartPos, EndPos - StartPos);
-      end;
-    end;
-
-    HostsText := TrimRight(HostsText);
-    if HostsText <> '' then
-      HostsText := HostsText + sLineBreak + sLineBreak;
-    HostsText := HostsText + ManagedBlock;
-    AtomicWriteTextFile(HostsPath, HostsText, TEncoding.ASCII, BackupPath);
-    FConfig.LastHostsSyncStatus := 'Hosts synced';
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      if IsAccessDenied(E) then
-        FConfig.LastHostsSyncStatus := 'Hosts update requires Administrator'
-      else
-        FConfig.LastHostsSyncStatus := 'Hosts update failed';
-      ErrorMessage := 'Hosts file update failed: ' + E.Message;
-    end;
-  end;
+function THostsFileService.ReadRawHosts(out Raw: string; out Exists: Boolean): Boolean;
+var
+  Bytes: TBytes;
+begin
+  Result := True;
+  Raw := '';
+  Exists := FileExists(HostsFilePath);
+  if not Exists then
+    Exit;
+  Bytes := TFile.ReadAllBytes(HostsFilePath);
+  Raw := BytesToBinaryString(Bytes);
 end;
 
 function THostsFileService.RenderManagedHostsBlock: string;
@@ -150,6 +125,472 @@ begin
   finally
     ManagedHosts.Free;
     Hosts.Free;
+  end;
+end;
+
+function THostsFileService.SyncHostsFile(out ErrorMessage: string): Boolean;
+var
+  Raw, Updated, Block, CurrentRaw, DetectedEol: string;
+  Exists, CurrentExists: Boolean;
+  Bytes: TBytes;
+  Index, LineStart, MarkerPos, BeginCount, EndCount: Integer;
+  BeginLineStart, EndLineStart, EndLineEnd: Integer;
+  ContentEnd, MarkerLen: Integer;
+  LineText: string;
+  Malformed: string;
+
+  function LineMatches(Pos: Integer; Marker: string): Boolean;
+  begin
+    Result := (Pos >= 1) and
+      (Copy(Raw, Pos, Length(Marker)) = Marker) and
+      ((Pos + Length(Marker) - 1 = Length(Raw)) or
+       (Raw[Pos + Length(Marker)] = #13) or (Raw[Pos + Length(Marker)] = #10));
+  end;
+
+  function IsAccessDenied(const E: Exception): Boolean;
+  begin
+    Result := (E is EOSError) and (EOSError(E).ErrorCode = ERROR_ACCESS_DENIED);
+  end;
+
+  procedure MarkMalformed(const Reason: string);
+  begin
+    Malformed := Reason;
+  end;
+
+begin
+  Result := False;
+  ErrorMessage := '';
+  Malformed := '';
+  try
+    if not ReadRawHosts(Raw, Exists) then
+      Exit;
+    if (Length(Raw) >= 2) and
+       (((Raw[1] = #$FF) and (Raw[2] = #$FE)) or ((Raw[1] = #$FE) and (Raw[2] = #$FF))) then
+    begin
+      FConfig.LastHostsSyncStatus := 'Hosts update failed';
+      ErrorMessage := 'Hosts file uses UTF-16 encoding, which UniWamp does not rewrite safely. ' +
+        'Convert it to UTF-8 or ANSI first; no changes were written.';
+      Exit;
+    end;
+
+    DetectedEol := #13#10;
+    MarkerPos := Pos(#10, Raw);
+    if Pos(#13#10, Raw) > 0 then
+    begin
+      if (MarkerPos = 0) or (Pos(#13#10, Raw) < MarkerPos) then
+        DetectedEol := #13#10
+      else
+        DetectedEol := #10;
+    end
+    else if MarkerPos > 0 then
+      DetectedEol := #10
+    else if Pos(#13, Raw) > 0 then
+      DetectedEol := #13;
+
+    Block := '';
+    LineText := RenderManagedHostsBlock;
+    Index := 1;
+    while Index <= Length(LineText) do
+    begin
+      MarkerPos := Index;
+      while (MarkerPos <= Length(LineText)) and (LineText[MarkerPos] <> #10) and
+        (LineText[MarkerPos] <> #13) do
+        Inc(MarkerPos);
+      if Block <> '' then
+        Block := Block + DetectedEol;
+      Block := Block + Copy(LineText, Index, MarkerPos - Index);
+      while (MarkerPos <= Length(LineText)) and ((LineText[MarkerPos] = #10) or
+        (LineText[MarkerPos] = #13)) do
+        Inc(MarkerPos);
+      Index := MarkerPos;
+    end;
+
+    BeginCount := 0;
+    EndCount := 0;
+    BeginLineStart := 0;
+    EndLineStart := 0;
+    EndLineEnd := 0;
+    Index := 1;
+    while Index <= Length(Raw) + 1 do
+    begin
+      LineStart := Index;
+      while (Index <= Length(Raw)) and (Raw[Index] <> #10) and (Raw[Index] <> #13) do
+        Inc(Index);
+      ContentEnd := Index - 1;
+      if LineMatches(LineStart, ManagedHostsBeginMarker) and (ContentEnd = LineStart + Length(ManagedHostsBeginMarker) - 1) then
+      begin
+        Inc(BeginCount);
+        if BeginCount = 1 then
+        begin
+          BeginLineStart := LineStart;
+        end;
+      end
+      else if LineMatches(LineStart, ManagedHostsEndMarker) and (ContentEnd = LineStart + Length(ManagedHostsEndMarker) - 1) then
+      begin
+        Inc(EndCount);
+        if EndCount = 1 then
+        begin
+          EndLineStart := LineStart;
+          EndLineEnd := ContentEnd;
+        end;
+      end;
+      if Index > Length(Raw) then
+        Break;
+      if (Raw[Index] = #13) and (Index < Length(Raw)) and (Raw[Index + 1] = #10) then
+        Inc(Index, 2)
+      else
+        Inc(Index);
+    end;
+
+    if (BeginCount = 0) and (EndCount > 0) then
+      MarkMalformed('missing opening marker')
+    else if (BeginCount > 0) and (EndCount = 0) then
+      MarkMalformed('missing closing marker')
+    else if (BeginCount = 1) and (EndCount = 1) and (EndLineStart < BeginLineStart) then
+      MarkMalformed('reversed markers')
+    else if (BeginCount > 1) and (EndCount = 1) and (EndLineStart > BeginLineStart) then
+      MarkMalformed('nested markers')
+    else if (EndCount >= 1) and (EndLineStart < BeginLineStart) then
+      MarkMalformed('reversed markers')
+    else if (BeginCount > 1) and (EndCount > 1) then
+      MarkMalformed('duplicate managed block')
+    else if (BeginCount > 1) then
+      MarkMalformed('duplicate opening marker')
+    else if (EndCount > 1) then
+      MarkMalformed('duplicate closing marker');
+
+    if Malformed <> '' then
+    begin
+      FConfig.LastHostsSyncStatus := 'Hosts update failed';
+      ErrorMessage := 'Hosts file has a malformed UniWamp managed block (' + Malformed +
+        '). The file was not modified; repair or remove the markers manually.';
+      Exit;
+    end;
+
+    if BeginCount = 0 then
+    begin
+      if Raw = '' then
+        Updated := Block
+      else if (Raw[Length(Raw)] = #10) or (Raw[Length(Raw)] = #13) then
+        Updated := Raw + Block
+      else
+        Updated := Raw + DetectedEol + Block;
+    end
+    else
+    begin
+      Updated := Copy(Raw, 1, BeginLineStart - 1) + Block +
+        Copy(Raw, EndLineEnd + 1, MaxInt);
+    end;
+
+    if Updated = Raw then
+    begin
+      FConfig.LastHostsSyncStatus := 'Hosts synced (unchanged)';
+      Result := True;
+      Exit;
+    end;
+
+    if Assigned(FBeforeReplaceVerify) then
+      FBeforeReplaceVerify();
+
+    CurrentRaw := '';
+    CurrentExists := False;
+    if not ReadRawHosts(CurrentRaw, CurrentExists) then
+      Exit;
+    if (CurrentExists <> Exists) or (CurrentRaw <> Raw) then
+    begin
+      FConfig.LastHostsSyncStatus := 'Hosts update conflict';
+      ErrorMessage := 'Hosts file changed after it was read; the external change was preserved and ' +
+        'nothing was written. Review the hosts file and run the sync again.';
+      Exit;
+    end;
+
+    Bytes := BinaryStringToBytes(Updated);
+    if Assigned(FWriteOverride) then
+      FWriteOverride(HostsFilePath, Bytes, '')
+    else
+      AtomicWriteBytesFile(HostsFilePath, Bytes, '');
+
+    FConfig.LastHostsSyncStatus := 'Hosts synced';
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      if IsAccessDenied(E) then
+      begin
+        FConfig.LastHostsSyncStatus := 'Hosts update requires Administrator';
+        ErrorMessage := 'Hosts file update failed: Administrator privileges are required ' +
+          '(access denied). The original hosts file was preserved. ' + E.Message;
+      end
+      else
+      begin
+        FConfig.LastHostsSyncStatus := 'Hosts update failed';
+        ErrorMessage := 'Hosts file update failed; the original hosts file was preserved. ' + E.Message;
+      end;
+    end;
+  end;
+end;
+
+function THostsFileService.AnalyzeManagedRegion(const Raw: string;
+  out HadManagedBlock: Boolean; out ManagedBlock, Prefix, Suffix, Malformed: string): Boolean;
+var
+  Index, LineStart, ContentEnd: Integer;
+  BeginCount, EndCount, BeginLineStart, EndLineStart, EndLineEnd: Integer;
+
+  function LineMatches(Pos: Integer; Marker: string): Boolean;
+  begin
+    Result := (Pos >= 1) and
+      (Copy(Raw, Pos, Length(Marker)) = Marker) and
+      ((Pos + Length(Marker) - 1 = Length(Raw)) or
+       (Raw[Pos + Length(Marker)] = #13) or (Raw[Pos + Length(Marker)] = #10));
+  end;
+
+begin
+  Malformed := '';
+  HadManagedBlock := False;
+  ManagedBlock := '';
+  Prefix := Raw;
+  Suffix := '';
+  BeginCount := 0;
+  EndCount := 0;
+  BeginLineStart := 0;
+  EndLineStart := 0;
+  EndLineEnd := 0;
+  Index := 1;
+  while Index <= Length(Raw) + 1 do
+  begin
+    LineStart := Index;
+    while (Index <= Length(Raw)) and (Raw[Index] <> #10) and (Raw[Index] <> #13) do
+      Inc(Index);
+    ContentEnd := Index - 1;
+    if LineMatches(LineStart, ManagedHostsBeginMarker) and (ContentEnd = LineStart + Length(ManagedHostsBeginMarker) - 1) then
+    begin
+      Inc(BeginCount);
+      if BeginCount = 1 then
+        BeginLineStart := LineStart;;
+    end
+    else if LineMatches(LineStart, ManagedHostsEndMarker) and (ContentEnd = LineStart + Length(ManagedHostsEndMarker) - 1) then
+    begin
+      Inc(EndCount);
+      if EndCount = 1 then
+      begin
+        EndLineStart := LineStart;
+        EndLineEnd := ContentEnd;
+      end;
+    end;
+    if Index > Length(Raw) then
+      Break;
+    if (Raw[Index] = #13) and (Index < Length(Raw)) and (Raw[Index + 1] = #10) then
+      Inc(Index, 2)
+    else
+      Inc(Index);
+  end;
+
+  if (BeginCount = 0) and (EndCount > 0) then
+    Malformed := 'missing opening marker'
+  else if (BeginCount > 0) and (EndCount = 0) then
+    Malformed := 'missing closing marker'
+  else if (BeginCount = 1) and (EndCount = 1) and (EndLineStart < BeginLineStart) then
+    Malformed := 'reversed markers'
+  else if (BeginCount > 1) and (EndCount = 1) and (EndLineStart > BeginLineStart) then
+    Malformed := 'nested markers'
+  else if (EndCount >= 1) and (EndLineStart < BeginLineStart) then
+    Malformed := 'reversed markers'
+  else if (BeginCount > 1) and (EndCount > 1) then
+    Malformed := 'duplicate managed block'
+  else if (BeginCount > 1) then
+    Malformed := 'duplicate opening marker'
+  else if (EndCount > 1) then
+    Malformed := 'duplicate closing marker';
+
+  Result := Malformed = '';
+  if not Result then
+    Exit;
+  if (BeginCount = 1) and (EndCount = 1) then
+  begin
+    HadManagedBlock := True;
+    ManagedBlock := Copy(Raw, BeginLineStart, EndLineEnd - BeginLineStart + 1);
+    Prefix := Copy(Raw, 1, BeginLineStart - 1);
+    Suffix := Copy(Raw, EndLineEnd + 1, MaxInt);
+  end;
+end;
+
+function THostsFileService.CaptureManagedRegion(out State: THostsManagedRegionState;
+  out ErrorMessage: string): Boolean;
+var
+  Raw, Malformed: string;
+  Exists: Boolean;
+begin
+  Result := False;
+  ErrorMessage := '';
+  State := Default(THostsManagedRegionState);
+  State.FilePath := HostsFilePath;
+  try
+    if not ReadRawHosts(Raw, Exists) then
+    begin
+      ErrorMessage := 'Hosts file could not be read: ' + State.FilePath;
+      Exit;
+    end;
+    if (Length(Raw) >= 2) and
+       (((Raw[1] = #$FF) and (Raw[2] = #$FE)) or ((Raw[1] = #$FE) and (Raw[2] = #$FF))) then
+    begin
+      ErrorMessage := 'Hosts file uses UTF-16 encoding, which UniWamp does not rewrite safely. ' +
+        'Convert it to UTF-8 or ANSI first; no changes were written.';
+      Exit;
+    end;
+    if not AnalyzeManagedRegion(Raw, State.HadManagedBlock, State.ManagedBlock,
+      State.Prefix, State.Suffix, Malformed) then
+    begin
+      ErrorMessage := 'Hosts file has a malformed UniWamp managed block (' + Malformed +
+        '). The file was not modified; repair or remove the markers manually.';
+      Exit;
+    end;
+    State.Exists := Exists;
+    State.Raw := Raw;
+    Result := True;
+  except
+    on E: Exception do
+      ErrorMessage := 'Hosts file could not be read: ' + E.Message;
+  end;
+end;
+
+function THostsFileService.RestoreManagedRegion(const PriorState, WrittenState: THostsManagedRegionState;
+  out Conflict: Boolean; out ErrorMessage: string): Boolean;
+var
+  FirstRaw, Raw, Updated, DetectedEol, Malformed: string;
+  Exists, HadBlock: Boolean;
+  Block, Prefix, Suffix: string;
+  Bytes: TBytes;
+  MarkerPos: Integer;
+begin
+  Result := False;
+  Conflict := False;
+  ErrorMessage := '';
+  try
+    if (WrittenState.Raw = PriorState.Raw) and (WrittenState.Exists = PriorState.Exists) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if not WrittenState.HadManagedBlock then
+    begin
+      Result := True;
+      Exit;
+    end;
+    if not ReadRawHosts(Raw, Exists) then
+    begin
+      Conflict := True;
+      ErrorMessage := 'Hosts rollback conflict: the hosts file could not be read; nothing was overwritten.';
+      Exit;
+    end;
+    FirstRaw := Raw;
+    if (Length(Raw) >= 2) and
+       (((Raw[1] = #$FF) and (Raw[2] = #$FE)) or ((Raw[1] = #$FE) and (Raw[2] = #$FF))) then
+    begin
+      Conflict := True;
+      ErrorMessage := 'Hosts rollback conflict: the hosts file uses UTF-16 encoding; nothing was overwritten.';
+      Exit;
+    end;
+    if not AnalyzeManagedRegion(Raw, HadBlock, Block, Prefix, Suffix, Malformed) then
+    begin
+      Conflict := True;
+      ErrorMessage := 'Hosts rollback conflict: the hosts file has a malformed UniWamp managed block (' +
+        Malformed + '); nothing was overwritten. Manual hosts recovery is required.';
+      Exit;
+    end;
+    if (not HadBlock) or (Block <> WrittenState.ManagedBlock) then
+    begin
+      Conflict := True;
+      ErrorMessage := 'Hosts rollback conflict: the UniWamp managed block was modified externally after it was written; ' +
+        'the external change was preserved and nothing was overwritten. Manual hosts recovery is required.';
+      Exit;
+    end;
+
+    if PriorState.HadManagedBlock then
+      Updated := Prefix + PriorState.ManagedBlock + Suffix
+    else
+    begin
+      DetectedEol := #13#10;
+      MarkerPos := Pos(#10, Raw);
+      if Pos(#13#10, Raw) > 0 then
+      begin
+        if (MarkerPos = 0) or (Pos(#13#10, Raw) < MarkerPos) then
+          DetectedEol := #13#10
+        else
+          DetectedEol := #10;
+      end
+      else if MarkerPos > 0 then
+        DetectedEol := #10
+      else if Pos(#13, Raw) > 0 then
+        DetectedEol := #13;
+
+      if Suffix = '' then
+      begin
+        if PriorState.Exists and (Prefix = PriorState.Raw + DetectedEol) then
+          Updated := PriorState.Raw
+        else
+          Updated := Prefix;
+      end
+      else
+      begin
+        Updated := Prefix + Suffix;
+        if (Prefix <> '') and ((Prefix[Length(Prefix)] = #10) or (Prefix[Length(Prefix)] = #13)) and
+           ((Suffix[1] = #10) or (Suffix[1] = #13)) then
+        begin
+          if PriorState.Exists and (Prefix = PriorState.Raw + DetectedEol) then
+            Updated := PriorState.Raw + Suffix
+          else if (Length(Suffix) >= 2) and (Suffix[1] = #13) and (Suffix[2] = #10) then
+            Updated := Prefix + Copy(Suffix, 3, MaxInt)
+          else
+            Updated := Prefix + Copy(Suffix, 2, MaxInt);
+        end
+        else if Prefix = '' then
+        begin
+          if (Length(Suffix) >= 2) and (Suffix[1] = #13) and (Suffix[2] = #10) then
+            Updated := Copy(Suffix, 3, MaxInt)
+          else if (Suffix[1] = #13) or (Suffix[1] = #10) then
+            Updated := Copy(Suffix, 2, MaxInt);
+        end;
+      end;
+    end;
+
+    if Updated = Raw then
+    begin
+      Result := True;
+      Exit;
+    end;
+
+    Raw := '';
+    Exists := False;
+    if not ReadRawHosts(Raw, Exists) then
+    begin
+      Conflict := True;
+      ErrorMessage := 'Hosts rollback conflict: the hosts file could not be re-read; nothing was overwritten.';
+      Exit;
+    end;
+    if (not Exists) or (Raw <> FirstRaw) then
+    begin
+      Conflict := True;
+      ErrorMessage := 'Hosts rollback conflict: the hosts file changed while rollback was in progress; ' +
+        'the external change was preserved and nothing was overwritten. Manual hosts recovery is required.';
+      Exit;
+    end;
+
+    Bytes := BinaryStringToBytes(Updated);
+    if Assigned(FRestoreWriteOverride) then
+      FRestoreWriteOverride(HostsFilePath, Bytes, '')
+    else
+      AtomicWriteBytesFile(HostsFilePath, Bytes, '');
+
+    FConfig.LastHostsSyncStatus := 'Hosts update rolled back';
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      if (E is EOSError) and (EOSError(E).ErrorCode = ERROR_ACCESS_DENIED) then
+        ErrorMessage := 'Hosts rollback failed: Administrator privileges are required (access denied). ' + E.Message
+      else
+        ErrorMessage := 'Hosts rollback failed: ' + E.Message;
+    end;
   end;
 end;
 

@@ -100,11 +100,38 @@ type
     [Test] procedure TestAtomicPersistenceFailurePreservesOriginalConfig;
   end;
 
+  { BR07-R1 portability and encoding fixtures (BR07-T01..BR07-T15). The dedicated
+    Test.UniWamp.PortableFiles.pas unit is not added here; these tests live in the
+    existing suite and keep the BR07-Txx identifiers in their names. }
+  [TestFixture]
+  TBR07PortableFilesTests = class
+  public
+    [Test] procedure TestT01AsciiInstallRoot;
+    [Test] procedure TestT02SpacesInInstallRoot;
+    [Test] procedure TestT03GujaratiUnicodeInstallRoot;
+    [Test] procedure TestT04HindiUnicodeInstallRoot;
+    [Test] procedure TestT05AccentedUnicodeInstallRoot;
+    [Test] procedure TestT06MariaDbConfigPreservesUnicodeInstallRootPaths;
+    [Test] procedure TestT07ApacheConfigPreservesUnicodeInstallRootPaths;
+    [Test] procedure TestT08PhpConfigPreservesUtf8InstallRootAndSpaces;
+    [Test] procedure TestT09GeneratedTemplatesAreBomFreeUtf8;
+    [Test] procedure TestT10EnvBatEncoding;
+    [Test] procedure TestT11EnvBatNoBom;
+    [Test] procedure TestT12EnvBatCrlfLineEndings;
+    [Test] procedure TestT13EnvBatPercentCharacters;
+    [Test] procedure TestT14EnvBatExclamationMarks;
+    [Test] procedure TestT15EnvBatTrailingBackslashes;
+    [Test] procedure TestT15bEnvBatEchoLinesQuotePathVariables;
+  end;
+
 implementation
 
 uses
   System.JSON,
-  Core.UniWamp.Secrets;
+  System.Classes,
+  System.Math,
+  Core.UniWamp.Secrets,
+  Core.UniWamp.TemplateRenderer;
 
 procedure TConfigGeneratorTests.Setup;
 var
@@ -2090,10 +2117,754 @@ begin
   end;
 end;
 
+{ BR07-R1 portability and encoding fixtures (BR07-T01..BR07-T15). }
+
+function BR07TempRoot(const Prefix: string): string;
+var
+  GuidText: string;
+begin
+  GuidText := StringReplace(GUIDToString(TGUID.NewGuid), '{', '', [rfReplaceAll]);
+  GuidText := StringReplace(GuidText, '}', '', [rfReplaceAll]);
+  GuidText := StringReplace(GuidText, '-', '', [rfReplaceAll]);
+  Result := TPath.Combine(TPath.GetTempPath, 'UniWamp-BR07-' + Prefix + '-' + Copy(GuidText, 1, 16));
+  TDirectory.CreateDirectory(Result);
+end;
+
+procedure BR07DeleteTree(const Root: string);
+begin
+  if (Root <> '') and TDirectory.Exists(Root) then
+    TDirectory.Delete(Root, True);
+end;
+
+function BR07BuildPaths(const Root: string): TAppPaths;
+begin
+  Result := Default(TAppPaths);
+  Result.AppRoot := Root;
+  Result.BinDir := TPath.Combine(Root, 'bin');
+  Result.ConfigDir := TPath.Combine(Root, 'config');
+  Result.GeneratedConfigDir := TPath.Combine(Result.ConfigDir, 'generated');
+  Result.TemplatesDir := TPath.Combine(Root, 'templates');
+  Result.ApacheTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd.conf.tpl');
+  Result.ApacheSslTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd-ssl.conf.tpl');
+  Result.ApacheVHostsTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd-vhosts.conf.tpl');
+  Result.VHostIndexTemplateFile := TPath.Combine(Result.TemplatesDir, 'vhost-index.html.tpl');
+  Result.MariaDbTemplateFile := TPath.Combine(Result.TemplatesDir, 'mariadb.ini.tpl');
+  Result.PhpTemplateFile := TPath.Combine(Result.TemplatesDir, 'php.ini.tpl');
+  Result.RuntimeDir := TPath.Combine(Root, 'runtime');
+  Result.ToolsDir := TPath.Combine(Result.RuntimeDir, 'tools');
+  Result.ComposerDir := TPath.Combine(Result.ToolsDir, 'composer');
+  Result.GitDir := TPath.Combine(Result.ToolsDir, 'git');
+  Result.PuttyDir := TPath.Combine(Result.ToolsDir, 'putty');
+  Result.WpCliDir := TPath.Combine(Result.ToolsDir, 'wp-cli');
+  Result.MailpitDir := TPath.Combine(Result.ToolsDir, 'mailpit');
+  Result.RedisDir := TPath.Combine(Result.ToolsDir, 'redis');
+  Result.MemcachedDir := TPath.Combine(Result.ToolsDir, 'memcached');
+  Result.FreeFileSyncDir := TPath.Combine(Result.ToolsDir, 'freefilesync');
+  Result.ApacheDir := TPath.Combine(Result.RuntimeDir, 'apache');
+  Result.ApacheBinDir := TPath.Combine(Result.ApacheDir, 'bin');
+  Result.ApacheConfDir := TPath.Combine(Result.ApacheDir, 'conf');
+  Result.ApacheHttpdConfFile := TPath.Combine(Result.GeneratedConfigDir, 'httpd.conf');
+  Result.ApacheSslConfFile := TPath.Combine(Result.GeneratedConfigDir, 'httpd-ssl.conf');
+  Result.ApacheVHostsConfFile := TPath.Combine(Result.GeneratedConfigDir, 'httpd-vhosts.conf');
+  Result.MariaDbDir := TPath.Combine(Result.RuntimeDir, 'mariadb');
+  Result.MariaDbBinDir := TPath.Combine(Result.MariaDbDir, 'bin');
+  Result.PhpDir := TPath.Combine(Result.RuntimeDir, 'php');
+  Result.NodeDir := TPath.Combine(Result.RuntimeDir, 'nodejs');
+  Result.CmderDir := TPath.Combine(Result.BinDir, 'cmder');
+  Result.MkcertDir := TPath.Combine(Result.ToolsDir, 'mkcert');
+  Result.MkcertExe := TPath.Combine(Result.MkcertDir, 'mkcert.exe');
+  Result.HomeDir := TPath.Combine(Root, 'home');
+  Result.AdminerDir := TPath.Combine(Result.HomeDir, 'adminer');
+  Result.DashboardDir := TPath.Combine(Result.HomeDir, 'dashboard');
+  Result.LogsDir := TPath.Combine(Root, 'logs');
+  Result.TmpDir := TPath.Combine(Root, 'tmp');
+  Result.UpdatesDir := TPath.Combine(Result.TmpDir, 'updates');
+  Result.BackupsDir := TPath.Combine(Root, 'backups');
+  Result.ProjectBackupsDir := TPath.Combine(Result.BackupsDir, 'projects');
+  Result.DatabaseBackupsDir := TPath.Combine(Result.BackupsDir, 'databases');
+  Result.WwwDir := TPath.Combine(Root, 'www');
+  Result.VHostsDir := Result.WwwDir;
+  Result.SslDir := TPath.Combine(Root, 'ssl');
+  Result.StateFile := TPath.Combine(Result.ConfigDir, 'state.json');
+  Result.AppConfigFile := TPath.Combine(Result.ConfigDir, 'uniwamp.json');
+  Result.MariaDbIniFile := TPath.Combine(Result.GeneratedConfigDir, 'mariadb.ini');
+  Result.ActivePhpIniFile := TPath.Combine(Result.GeneratedConfigDir, 'php.ini');
+  Result.EnvBatFile := TPath.Combine(Result.GeneratedConfigDir, 'env.bat');
+  EnsureDirectory(Result.BinDir);
+  EnsureDirectory(Result.ConfigDir);
+  EnsureDirectory(Result.GeneratedConfigDir);
+  EnsureDirectory(Result.TemplatesDir);
+  EnsureDirectory(Result.RuntimeDir);
+  EnsureDirectory(Result.ToolsDir);
+  EnsureDirectory(Result.ComposerDir);
+  EnsureDirectory(Result.GitDir);
+  EnsureDirectory(Result.PuttyDir);
+  EnsureDirectory(Result.WpCliDir);
+  EnsureDirectory(Result.MailpitDir);
+  EnsureDirectory(Result.RedisDir);
+  EnsureDirectory(Result.MemcachedDir);
+  EnsureDirectory(Result.FreeFileSyncDir);
+  EnsureDirectory(Result.ApacheDir);
+  EnsureDirectory(Result.ApacheBinDir);
+  EnsureDirectory(Result.ApacheConfDir);
+  EnsureDirectory(Result.MariaDbDir);
+  EnsureDirectory(Result.MariaDbBinDir);
+  EnsureDirectory(Result.PhpDir);
+  EnsureDirectory(Result.NodeDir);
+  EnsureDirectory(Result.CmderDir);
+  EnsureDirectory(Result.HomeDir);
+  EnsureDirectory(Result.AdminerDir);
+  EnsureDirectory(Result.DashboardDir);
+  EnsureDirectory(Result.LogsDir);
+  EnsureDirectory(Result.TmpDir);
+  EnsureDirectory(Result.UpdatesDir);
+  EnsureDirectory(Result.BackupsDir);
+  EnsureDirectory(Result.ProjectBackupsDir);
+  EnsureDirectory(Result.DatabaseBackupsDir);
+  EnsureDirectory(Result.WwwDir);
+  EnsureDirectory(Result.VHostsDir);
+  EnsureDirectory(Result.SslDir);
+end;
+
+function BR07UnicodeFromCodePoints(const CodePoints: array of Cardinal): string;
+var
+  Index: Integer;
+  Wide: WideString;
+begin
+  Wide := '';
+  for Index := 0 to High(CodePoints) do
+    Wide := Wide + WideChar(CodePoints[Index]);
+  Result := string(Wide);
+end;
+
+function BR07GujaratiWord: string;
+begin
+  // "Gujarati" written in Gujarati script.
+  Result := BR07UnicodeFromCodePoints([$0A97, $0AC1, $0A9C, $0AB0, $0ABE, $0AA4, $0AC0]);
+end;
+
+function BR07HindiWord: string;
+begin
+  // "Hindi" written in Devanagari script.
+  Result := BR07UnicodeFromCodePoints([$0939, $093F, $0928, $094D, $0926, $0940]);
+end;
+
+function BR07AccentedWord: string;
+begin
+  Result := BR07UnicodeFromCodePoints([$0052, $00E9, $0073, $0075, $006D, $00E9]);
+end;
+
+function BR07ReadBytes(const FileName: string): TBytes;
+begin
+  Result := TFile.ReadAllBytes(FileName);
+end;
+
+function BR07BytesToHex(const Data: TBytes): string;
+const
+  Digits: array[0..15] of Char = '0123456789ABCDEF';
+var
+  Index: Integer;
+begin
+  Result := '';
+  for Index := 0 to High(Data) do
+    Result := Result + Digits[Data[Index] shr 4] + Digits[Data[Index] and $0F];
+end;
+
+function BR07HasUtf8Bom(const Data: TBytes): Boolean;
+begin
+  Result := (Length(Data) >= 3) and (Data[0] = $EF) and (Data[1] = $BB) and (Data[2] = $BF);
+end;
+
+function BR07IsValidUtf8(const Data: TBytes): Boolean;
+var
+  Index, Count, Continuation: Integer;
+  Lead, Second: Byte;
+begin
+  Index := 0;
+  while Index < Length(Data) do
+  begin
+    Lead := Data[Index];
+    if Lead < $80 then
+    begin
+      Inc(Index);
+      Continue;
+    end
+    else if (Lead >= $C2) and (Lead <= $DF) then
+    begin
+      Count := 2;
+      Continuation := 1;
+    end
+    else if (Lead >= $E0) and (Lead <= $EF) then
+    begin
+      Count := 3;
+      Continuation := 2;
+    end
+    else if (Lead >= $F0) and (Lead <= $F4) then
+    begin
+      Count := 4;
+      Continuation := 3;
+    end
+    else
+      Exit(False);
+    if Index + Count > Length(Data) then
+      Exit(False);
+    Second := Data[Index + 1];
+    for Count := 1 to Continuation do
+      if (Data[Index + Count] and $C0) <> $80 then
+        Exit(False);
+    if (Lead = $E0) and (Second < $A0) then
+      Exit(False);
+    if (Lead = $ED) and (Second >= $A0) then
+      Exit(False);
+    if (Lead = $F0) and (Second < $90) then
+      Exit(False);
+    if (Lead = $F4) and (Second >= $90) then
+      Exit(False);
+    if Lead < $E0 then
+      Inc(Index, 2)
+    else if Lead < $F0 then
+      Inc(Index, 3)
+    else
+      Inc(Index, 4);
+  end;
+  Result := True;
+end;
+
+function BR07HasBareLf(const Data: TBytes): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Data) do
+    if (Data[Index] = $0A) and ((Index = 0) or (Data[Index - 1] <> $0D)) then
+      Exit(True);
+  Result := False;
+end;
+
+function BR07HasBareCr(const Data: TBytes): Boolean;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(Data) do
+    if (Data[Index] = $0D) and ((Index = High(Data)) or (Data[Index + 1] <> $0A)) then
+      Exit(True);
+  Result := False;
+end;
+
+procedure BR07AssertGeneratedFileIsBomFreeUtf8(const FileName: string);
+var
+  Bytes: TBytes;
+  Prefix: TBytes;
+begin
+  Assert.IsTrue(FileExists(FileName), 'Missing generated file: ' + FileName);
+  Bytes := BR07ReadBytes(FileName);
+  Assert.IsTrue(Length(Bytes) > 0, 'Generated file is empty: ' + FileName);
+  Assert.IsFalse(BR07HasUtf8Bom(Bytes), 'Generated file must not start with a UTF-8 BOM: ' + FileName);
+  Assert.IsTrue(BR07IsValidUtf8(Bytes), 'Generated file must be valid UTF-8: ' + FileName);
+  SetLength(Prefix, 0);
+  if Length(Bytes) > 0 then
+    Prefix := Copy(Bytes, 0, System.Math.Min(Length(Bytes), 8));
+  Assert.IsTrue(True, 'first bytes=' + BR07BytesToHex(Prefix));
+end;
+
+function BR07DecodeUtf8(const FileName: string): string;
+var
+  Bytes: TBytes;
+begin
+  Bytes := BR07ReadBytes(FileName);
+  Result := TEncoding.UTF8.GetString(Bytes);
+end;
+
+procedure BR07GenerateAll(const Paths: TAppPaths; const SelectedPhpDir, WorkingDir: string);
+var
+  Config: TUniWampConfig;
+  Generator: TConfigurationGenerator;
+begin
+  TTemplateRenderer.EnsureDefaultTemplates(Paths);
+  Config := TUniWampConfig.Create;
+  try
+    Config.SetDefaults(Paths);
+    Config.SelectedPhpVersion := 'php82';
+    Config.SelectedNodeVersion := 'node18';
+    Generator := TConfigurationGenerator.Create(Paths, Config);
+    try
+      Generator.GenerateApacheConfig(Paths.ApacheConfDir, TPath.Combine(Paths.ApacheBinDir, 'php8apache2_4.dll'));
+      Generator.GenerateMariaDbConfig;
+      Generator.GeneratePhpConfig(SelectedPhpDir);
+      Generator.GenerateEnvBat(WorkingDir, SelectedPhpDir, TPath.Combine(Paths.NodeDir, 'node18'));
+    finally
+      Generator.Free;
+    end;
+  finally
+    Config.Free;
+  end;
+end;
+
+procedure BR07RunUnicodeRootScenario(const Tag, RootName: string);
+var
+  ParentDir, RootDir, PhpDir: string;
+  Paths: TAppPaths;
+  ApacheText, MariaDbText, PhpText, EnvText, MariaDbDir, PhpExtDir: string;
+begin
+  ParentDir := BR07TempRoot(Tag);
+  try
+    RootDir := TPath.Combine(ParentDir, RootName);
+    TDirectory.CreateDirectory(RootDir);
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82');
+    BR07GenerateAll(Paths, PhpDir, Paths.WwwDir);
+
+    BR07AssertGeneratedFileIsBomFreeUtf8(Paths.ApacheHttpdConfFile);
+    BR07AssertGeneratedFileIsBomFreeUtf8(Paths.MariaDbIniFile);
+    BR07AssertGeneratedFileIsBomFreeUtf8(Paths.ActivePhpIniFile);
+    BR07AssertGeneratedFileIsBomFreeUtf8(Paths.EnvBatFile);
+
+    ApacheText := BR07DecodeUtf8(Paths.ApacheHttpdConfFile);
+    MariaDbText := BR07DecodeUtf8(Paths.MariaDbIniFile);
+    PhpText := BR07DecodeUtf8(Paths.ActivePhpIniFile);
+    EnvText := BR07DecodeUtf8(Paths.EnvBatFile);
+
+    Assert.IsTrue(ApacheText.Contains('ServerRoot "' + Paths.ApacheDir + '"'),
+      'Apache httpd.conf must preserve the install root path exactly: ' + Paths.ApacheDir);
+    Assert.IsTrue(Pos('{{', ApacheText) = 0, 'Apache httpd.conf must not contain unexpanded placeholders.');
+
+    MariaDbDir := StringReplace(Paths.MariaDbDir, '\', '/', [rfReplaceAll]);
+    Assert.IsTrue(MariaDbText.Contains('basedir="' + MariaDbDir + '"'),
+      'mariadb.ini must preserve the install root path as UTF-8 forward-slash path: ' + MariaDbDir);
+    Assert.IsTrue(Pos('{{', MariaDbText) = 0, 'mariadb.ini must not contain unexpanded placeholders.');
+
+    PhpExtDir := TPath.Combine(PhpDir, 'ext');
+    Assert.IsTrue(PhpText.Contains('extension_dir="' + PhpExtDir + '"'),
+      'php.ini must preserve the UTF-8 PHP extension path: ' + PhpExtDir);
+    Assert.IsTrue(PhpText.Contains('sys_temp_dir="' + Paths.TmpDir + '"'),
+      'php.ini must preserve the UTF-8 temp path.');
+    Assert.IsTrue(Pos('{{', PhpText) = 0, 'php.ini must not contain unexpanded placeholders.');
+
+    Assert.IsTrue(EnvText.Contains('set "UNIWAMP_ROOT=' + Paths.AppRoot + '"'),
+      'env.bat must preserve the install root path exactly: ' + Paths.AppRoot);
+    Assert.IsTrue(EnvText.Contains('set "UNIWAMP_DOCROOT=' + Paths.WwwDir + '"'),
+      'env.bat must preserve the working directory exactly: ' + Paths.WwwDir);
+    Assert.IsTrue(EnvText.Contains('cd /d "' + Paths.WwwDir + '"'),
+      'env.bat must quote the Unicode working directory.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT01AsciiInstallRoot;
+begin
+  BR07RunUnicodeRootScenario('t01', 'UniWampASCII');
+end;
+
+procedure TBR07PortableFilesTests.TestT02SpacesInInstallRoot;
+begin
+  BR07RunUnicodeRootScenario('t02', 'UniWamp Portable Root');
+end;
+
+procedure TBR07PortableFilesTests.TestT03GujaratiUnicodeInstallRoot;
+begin
+  BR07RunUnicodeRootScenario('t03', 'UniWamp ' + BR07GujaratiWord());
+end;
+
+procedure TBR07PortableFilesTests.TestT04HindiUnicodeInstallRoot;
+begin
+  BR07RunUnicodeRootScenario('t04', 'UniWamp ' + BR07HindiWord());
+end;
+
+procedure TBR07PortableFilesTests.TestT05AccentedUnicodeInstallRoot;
+begin
+  BR07RunUnicodeRootScenario('t05', 'UniWamp ' + BR07AccentedWord());
+end;
+
+procedure TBR07PortableFilesTests.TestT06MariaDbConfigPreservesUnicodeInstallRootPaths;
+var
+  ParentDir, RootDir: string;
+  Paths: TAppPaths;
+  Config: TUniWampConfig;
+  Generator: TConfigurationGenerator;
+  Text, DataDir, TmpDir, LogsDir: string;
+begin
+  ParentDir := BR07TempRoot('t06');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWamp ' + BR07GujaratiWord());
+    Paths := BR07BuildPaths(RootDir);
+    TTemplateRenderer.EnsureDefaultTemplates(Paths);
+    Config := TUniWampConfig.Create;
+    try
+      Config.SetDefaults(Paths);
+      Generator := TConfigurationGenerator.Create(Paths, Config);
+      try
+        Generator.GenerateMariaDbConfig;
+      finally
+        Generator.Free;
+      end;
+    finally
+      Config.Free;
+    end;
+    BR07AssertGeneratedFileIsBomFreeUtf8(Paths.MariaDbIniFile);
+    Text := BR07DecodeUtf8(Paths.MariaDbIniFile);
+    DataDir := StringReplace(TPath.Combine(Paths.MariaDbDir, 'data'), '\', '/', [rfReplaceAll]);
+    TmpDir := StringReplace(Paths.TmpDir, '\', '/', [rfReplaceAll]);
+    LogsDir := StringReplace(Paths.LogsDir, '\', '/', [rfReplaceAll]);
+    Assert.IsTrue(Text.Contains('datadir="' + DataDir + '"'), 'mariadb.ini must preserve the Unicode datadir: ' + DataDir);
+    Assert.IsTrue(Text.Contains('tmpdir="' + TmpDir + '"'), 'mariadb.ini must preserve the Unicode tmpdir: ' + TmpDir);
+    Assert.IsTrue(Text.Contains('log-error="' + LogsDir + '/mariadb-error.log"'),
+      'mariadb.ini must preserve the Unicode log directory: ' + LogsDir);
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT07ApacheConfigPreservesUnicodeInstallRootPaths;
+var
+  ParentDir, RootDir: string;
+  Paths: TAppPaths;
+  Config: TUniWampConfig;
+  Generator: TConfigurationGenerator;
+  Text: string;
+begin
+  ParentDir := BR07TempRoot('t07');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWamp ' + BR07GujaratiWord());
+    Paths := BR07BuildPaths(RootDir);
+    TTemplateRenderer.EnsureDefaultTemplates(Paths);
+    Config := TUniWampConfig.Create;
+    try
+      Config.SetDefaults(Paths);
+      Generator := TConfigurationGenerator.Create(Paths, Config);
+      try
+        Generator.GenerateApacheConfig(Paths.ApacheConfDir, TPath.Combine(Paths.ApacheBinDir, 'php8apache2_4.dll'));
+      finally
+        Generator.Free;
+      end;
+    finally
+      Config.Free;
+    end;
+    BR07AssertGeneratedFileIsBomFreeUtf8(Paths.ApacheHttpdConfFile);
+    Text := BR07DecodeUtf8(Paths.ApacheHttpdConfFile);
+    Assert.IsTrue(Text.Contains('ServerRoot "' + Paths.ApacheDir + '"'),
+      'Apache config must preserve the Unicode Apache directory.');
+    Assert.IsTrue(Text.Contains('ErrorLog "' + Paths.LogsDir + '\apache-error.log"'),
+      'Apache config must preserve the Unicode logs directory.');
+    Assert.IsTrue(Text.Contains('Alias /dashboard "' + Paths.DashboardDir + '"'),
+      'Apache config must preserve the Unicode dashboard directory.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT08PhpConfigPreservesUtf8InstallRootAndSpaces;
+var
+  ParentDir, RootDir, PhpDir: string;
+  Paths: TAppPaths;
+  Config: TUniWampConfig;
+  Generator: TConfigurationGenerator;
+  Text: string;
+begin
+  ParentDir := BR07TempRoot('t08');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWamp Portable ' + BR07HindiWord());
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php 82 ' + BR07HindiWord());
+    TTemplateRenderer.EnsureDefaultTemplates(Paths);
+    Config := TUniWampConfig.Create;
+    try
+      Config.SetDefaults(Paths);
+      Generator := TConfigurationGenerator.Create(Paths, Config);
+      try
+        Generator.GeneratePhpConfig(PhpDir);
+      finally
+        Generator.Free;
+      end;
+    finally
+      Config.Free;
+    end;
+    BR07AssertGeneratedFileIsBomFreeUtf8(Paths.ActivePhpIniFile);
+    Text := BR07DecodeUtf8(Paths.ActivePhpIniFile);
+    Assert.IsTrue(Text.Contains('extension_dir="' + TPath.Combine(PhpDir, 'ext') + '"'),
+      'php.ini must preserve the PHP extension path with spaces and Unicode.');
+    Assert.IsTrue(Text.Contains('sys_temp_dir="' + Paths.TmpDir + '"'),
+      'php.ini must preserve the Unicode temp path.');
+    Assert.IsTrue(Text.Contains('error_log="' + Paths.LogsDir + '\php-error.log"'),
+      'php.ini must preserve the Unicode logs path.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT09GeneratedTemplatesAreBomFreeUtf8;
+var
+  ParentDir, RootDir, OutputFile: string;
+  Paths: TAppPaths;
+  TemplateFiles: TArray<string>;
+  FileName: string;
+  Bytes: TBytes;
+  Config: TUniWampConfig;
+  Generator: TConfigurationGenerator;
+begin
+  ParentDir := BR07TempRoot('t09');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWampTemplates');
+    Paths := BR07BuildPaths(RootDir);
+    TTemplateRenderer.EnsureDefaultTemplates(Paths);
+    TemplateFiles := [
+      Paths.ApacheTemplateFile, Paths.ApacheSslTemplateFile, Paths.ApacheVHostsTemplateFile,
+      Paths.VHostIndexTemplateFile, Paths.MariaDbTemplateFile, Paths.PhpTemplateFile
+    ];
+    for FileName in TemplateFiles do
+    begin
+      Assert.IsTrue(FileExists(FileName), 'Default template should be generated: ' + FileName);
+      Bytes := BR07ReadBytes(FileName);
+      Assert.IsTrue(Length(Bytes) > 0, 'Default template should not be empty: ' + FileName);
+      Assert.IsFalse(BR07HasUtf8Bom(Bytes), 'Default template must be BOM-free UTF-8: ' + FileName +
+        ' first bytes=' + BR07BytesToHex(Copy(Bytes, 0, System.Math.Min(Length(Bytes), 8))));
+      Assert.IsTrue(BR07IsValidUtf8(Bytes), 'Default template must be valid UTF-8: ' + FileName);
+    end;
+
+    // A legacy template that still carries a UTF-8 BOM must render to BOM-free output.
+    Bytes := [
+      $EF, $BB, $BF,
+      Ord('['), Ord('P'), Ord('H'), Ord('P'), Ord(']'), $0D, $0A,
+      Ord('d'), Ord('i'), Ord('s'), Ord('p'), Ord('l'), Ord('a'), Ord('y'), Ord('_'),
+      Ord('e'), Ord('r'), Ord('r'), Ord('o'), Ord('r'), Ord('s'), Ord('='),
+      Ord('{'), Ord('{'), Ord('D'), Ord('I'), Ord('S'), Ord('P'), Ord('L'), Ord('A'), Ord('Y'), Ord('_'),
+      Ord('E'), Ord('R'), Ord('R'), Ord('O'), Ord('R'), Ord('S'), Ord('}'), Ord('}'), $0D, $0A
+    ];
+    TFile.WriteAllBytes(Paths.PhpTemplateFile, Bytes);
+    Config := TUniWampConfig.Create;
+    try
+      Config.SetDefaults(Paths);
+      Generator := TConfigurationGenerator.Create(Paths, Config);
+      try
+        Generator.GeneratePhpConfig(TPath.Combine(Paths.PhpDir, 'php82'));
+      finally
+        Generator.Free;
+      end;
+    finally
+      Config.Free;
+    end;
+    OutputFile := Paths.ActivePhpIniFile;
+    Assert.IsTrue(FileExists(OutputFile), 'php.ini should be generated from the BOM-carrying legacy template.');
+    Bytes := BR07ReadBytes(OutputFile);
+    Assert.IsFalse(BR07HasUtf8Bom(Bytes), 'Rendered output of a BOM-carrying template must not carry a BOM.');
+    Assert.IsTrue(BR07IsValidUtf8(Bytes), 'Rendered output of a BOM-carrying template must be valid UTF-8.');
+    Assert.IsTrue(BR07DecodeUtf8(OutputFile).Contains('display_errors='),
+      'Rendered output must contain the rendered template content.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT10EnvBatEncoding;
+var
+  ParentDir, RootDir, PhpDir, WorkingDir: string;
+  Paths: TAppPaths;
+  Bytes: TBytes;
+  Text: string;
+begin
+  ParentDir := BR07TempRoot('t10');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWamp ' + BR07GujaratiWord());
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82');
+    WorkingDir := TPath.Combine(Paths.WwwDir, 'project ' + BR07HindiWord());
+    TDirectory.CreateDirectory(WorkingDir);
+    BR07GenerateAll(Paths, PhpDir, WorkingDir);
+    Bytes := BR07ReadBytes(Paths.EnvBatFile);
+    Assert.IsTrue(BR07IsValidUtf8(Bytes), 'env.bat must be valid UTF-8.');
+    Text := TEncoding.UTF8.GetString(Bytes);
+    Assert.IsTrue(Text.Contains('chcp 65001'), 'env.bat must select UTF-8 console code page 65001.');
+    Assert.IsTrue(Text.Contains('set "UNIWAMP_ROOT=' + RootDir + '"'),
+      'env.bat must contain the Unicode install root without lossy conversion.');
+    Assert.IsTrue(Text.Contains('set "UNIWAMP_DOCROOT=' + WorkingDir + '"'),
+      'env.bat must contain the Unicode working directory without lossy conversion.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT11EnvBatNoBom;
+var
+  ParentDir, RootDir, PhpDir: string;
+  Paths: TAppPaths;
+  Bytes: TBytes;
+begin
+  ParentDir := BR07TempRoot('t11');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWampNoBom');
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82');
+    BR07GenerateAll(Paths, PhpDir, Paths.WwwDir);
+    Bytes := BR07ReadBytes(Paths.EnvBatFile);
+    Assert.IsFalse(BR07HasUtf8Bom(Bytes), 'env.bat must not start with a UTF-8 BOM; first bytes=' +
+      BR07BytesToHex(Copy(Bytes, 0, System.Math.Min(Length(Bytes), 8))));
+    Assert.IsTrue(Length(Bytes) >= 8, 'env.bat must contain generated content.');
+    Assert.IsTrue(Bytes[0] = Ord('@'), 'env.bat must start directly with "@echo off".');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT12EnvBatCrlfLineEndings;
+var
+  ParentDir, RootDir, PhpDir: string;
+  Paths: TAppPaths;
+  Bytes: TBytes;
+  Text: string;
+begin
+  ParentDir := BR07TempRoot('t12');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWampCrlf');
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82');
+    BR07GenerateAll(Paths, PhpDir, Paths.WwwDir);
+    Bytes := BR07ReadBytes(Paths.EnvBatFile);
+    Assert.IsFalse(BR07HasBareLf(Bytes), 'env.bat must not contain a bare LF line ending.');
+    Assert.IsFalse(BR07HasBareCr(Bytes), 'env.bat must not contain a bare CR line ending.');
+    Text := TEncoding.UTF8.GetString(Bytes);
+    Assert.IsTrue(Text.Contains('@echo off' + #13#10), 'env.bat must use CRLF after @echo off.');
+    Assert.IsTrue(Text.Contains('cd /d "' + Paths.WwwDir + '"' + #13#10),
+      'env.bat must terminate the cd line with CRLF.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT13EnvBatPercentCharacters;
+var
+  ParentDir, RootDir, PhpDir, WorkingDir: string;
+  Paths: TAppPaths;
+  Text, DocRootLine, CdLine, Line: string;
+  Lines: TStringList;
+begin
+  ParentDir := BR07TempRoot('t13');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWamp 100% Portable');
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82');
+    WorkingDir := TPath.Combine(Paths.WwwDir, 'site 50% off');
+    TDirectory.CreateDirectory(WorkingDir);
+    BR07GenerateAll(Paths, PhpDir, WorkingDir);
+    Text := BR07DecodeUtf8(Paths.EnvBatFile);
+    DocRootLine := '';
+    CdLine := '';
+    Lines := TStringList.Create;
+    try
+      Lines.Text := Text;
+      for Line in Lines do
+      begin
+        if Copy(Line, 1, 21) = 'set "UNIWAMP_DOCROOT=' then
+          DocRootLine := Line;
+        if Copy(Line, 1, 6) = 'cd /d ' then
+          CdLine := Line;
+      end;
+    finally
+      Lines.Free;
+    end;
+    Assert.AreEqual('set "UNIWAMP_DOCROOT=' + StringReplace(WorkingDir, '%', '%%', [rfReplaceAll]) + '"',
+      DocRootLine, 'env.bat must double literal percent characters in set values.');
+    Assert.AreEqual('cd /d "' + StringReplace(WorkingDir, '%', '%%', [rfReplaceAll]) + '"',
+      CdLine, 'env.bat must double literal percent characters in the cd path.');
+    Assert.IsTrue(Text.Contains('set "UNIWAMP_ROOT=' + StringReplace(RootDir, '%', '%%', [rfReplaceAll]) + '"'),
+      'env.bat must double literal percent characters in the install root.');
+    Assert.IsTrue(Text.Contains(';%PATH%"'), 'env.bat must keep %PATH% as a live variable reference.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT14EnvBatExclamationMarks;
+var
+  ParentDir, RootDir, PhpDir, WorkingDir: string;
+  Paths: TAppPaths;
+  Text: string;
+begin
+  ParentDir := BR07TempRoot('t14');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWamp! Ready');
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82');
+    WorkingDir := TPath.Combine(Paths.WwwDir, 'site!bang');
+    TDirectory.CreateDirectory(WorkingDir);
+    BR07GenerateAll(Paths, PhpDir, WorkingDir);
+    Text := BR07DecodeUtf8(Paths.EnvBatFile);
+    Assert.IsTrue(Text.Contains('set "UNIWAMP_ROOT=' + RootDir + '"'),
+      'env.bat must keep exclamation marks literal (delayed expansion is not enabled).');
+    Assert.IsTrue(Text.Contains('set "UNIWAMP_DOCROOT=' + WorkingDir + '"'),
+      'env.bat must keep exclamation marks literal in the working directory.');
+    Assert.IsTrue(Text.Contains('cd /d "' + WorkingDir + '"'),
+      'env.bat must keep exclamation marks literal in the cd path.');
+    Assert.IsFalse(Text.Contains('^!'), 'env.bat must not caret-escape exclamation marks.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT15EnvBatTrailingBackslashes;
+var
+  ParentDir, RootDir, PhpDir, WorkingDir: string;
+  Paths: TAppPaths;
+  Text: string;
+begin
+  ParentDir := BR07TempRoot('t15');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWampTrailing');
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82') + '\';
+    WorkingDir := TPath.Combine(Paths.WwwDir, 'site') + '\';
+    BR07GenerateAll(Paths, PhpDir, WorkingDir);
+    Text := BR07DecodeUtf8(Paths.EnvBatFile);
+    Assert.IsTrue(Text.Contains('set "UNIWAMP_DOCROOT=' + WorkingDir + '"'),
+      'env.bat must preserve a trailing backslash inside the quoted set value.');
+    Assert.IsTrue(Text.Contains('cd /d "' + WorkingDir + '"'),
+      'env.bat must preserve a trailing backslash inside the quoted cd path.');
+    Assert.IsTrue(Text.Contains('set "PHP_HOME=' + PhpDir + '"'),
+      'env.bat must preserve a trailing backslash in the PHP path value.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
+procedure TBR07PortableFilesTests.TestT15bEnvBatEchoLinesQuotePathVariables;
+var
+  ParentDir, RootDir, PhpDir, WorkingDir: string;
+  Paths: TAppPaths;
+  Text: string;
+begin
+  ParentDir := BR07TempRoot('t15b');
+  try
+    RootDir := TPath.Combine(ParentDir, 'UniWamp (Portable) & Ready');
+    Paths := BR07BuildPaths(RootDir);
+    PhpDir := TPath.Combine(Paths.PhpDir, 'php82');
+    WorkingDir := TPath.Combine(Paths.WwwDir, 'site (A&B)');
+    TDirectory.CreateDirectory(WorkingDir);
+    BR07GenerateAll(Paths, PhpDir, WorkingDir);
+    Text := BR07DecodeUtf8(Paths.EnvBatFile);
+    Assert.IsTrue(Text.Contains('set "PHP_HOME=' + PhpDir + '"'),
+      'env.bat must keep the literal PHP path in the set line.');
+    Assert.IsTrue(Text.Contains('set "UNIWAMP_DOCROOT=' + WorkingDir + '"'),
+      'env.bat must keep the literal working path in the set line.');
+    Assert.IsTrue(Text.Contains('echo  PHP: %UNIWAMP_PHP_VERSION%  -  "%PHP_HOME%"'),
+      'env.bat must quote the PHP path echoed inside variable expansions.');
+    Assert.IsTrue(Text.Contains('echo  Node: %UNIWAMP_NODE_VERSION%  -  "%NODE_HOME%"'),
+      'env.bat must quote the Node path echoed inside the if/else block.');
+    Assert.IsTrue(Text.Contains('echo  Composer: "%COMPOSER_HOME%"'),
+      'env.bat must quote the Composer path echoed inside variable expansions.');
+    Assert.IsTrue(Text.Contains('echo  Git: "%GIT_HOME%"'),
+      'env.bat must quote the Git path echoed inside variable expansions.');
+    Assert.IsTrue(Text.Contains('echo  Working path: "%UNIWAMP_DOCROOT%"'),
+      'env.bat must quote the working path echoed inside variable expansions.');
+    Assert.IsTrue(Text.Contains('echo  MariaDB bin: "%UNIWAMP_MARIADB_BIN%"'),
+      'env.bat must quote the MariaDB bin path echoed inside variable expansions.');
+  finally
+    BR07DeleteTree(ParentDir);
+  end;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TConfigGeneratorTests);
   TDUnitX.RegisterTestFixture(TBR03ConfigCompatibilityTests);
   TDUnitX.RegisterTestFixture(TBR03CredentialMigrationTests);
   TDUnitX.RegisterTestFixture(TBR03MigrationRecoveryTests);
+  TDUnitX.RegisterTestFixture(TBR07PortableFilesTests);
 
 end.

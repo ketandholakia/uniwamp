@@ -160,9 +160,9 @@ in `BR05-test-matrix.md`. Schema version unchanged; distribution manifest unchan
 
 ## BR06 status (source accepted — native qualification deferred)
 
-BR05-R1 was committed locally as `11666940da02eda6796db511920ceaef3e514335`. BR06 edits remain
-uncommitted for review. Source and local verification complete; native qualification NQ-31..NQ-35
-deferred (see `BR06-exit-review.md`).
+BR05-R1 was committed locally as `11666940da02eda6796db511920ceaef3e514335`. BR06 was reviewed
+and committed locally as `29de07044e32e18f4bd5178945712f7dbaa27020`. Source and local verification
+complete; native qualification NQ-31..NQ-35 deferred (see `BR06-exit-review.md`).
 
 | Finding | Status | Resolution |
 | --- | --- | --- |
@@ -171,7 +171,31 @@ deferred (see `BR06-exit-review.md`).
 | BR06/17 | FIXED (source) | `Core.UniWamp.BackupPolicy` excludes private keys, `.env`/framework config, DB exports, auth tokens and SSH credentials by default; `TBackupOptions` provides explicit off-by-default opt-in for private keys and configuration secrets with disclosure warning; manifest v2 records the choices, warnings and omitted categories; SSL key files copied only with opt-in; legacy manifests default to version 1; unsupported versions rejected; restore reports intentionally omitted sensitive content and restore requirements. Native archive/restore exercise deferred (NQ-34). |
 | BR06/20 | FIXED (source) | Split-token, individually quoted structured arguments with trailing-backslash handling, unresolved-placeholder, control-character and credential-placeholder rejection. |
 | BR06/21 | FIXED (source) | Central redaction for listed secret shapes with streaming line-buffered redactor and bounded buffering; fixed `pass=`, Authorization/Bearer ordering, URL userinfo and leading `.ssh\` path handling; 34 compiler warnings/hints. Residual note: every diagnostics call site was not exhaustively re-audited. |
-| BR06 tests | VERIFIED | BR06-T01..T64 in `src/tests/Test.UniWamp.ScriptEngine.pas`; `src/test.bat` 300/300 passed, focused `--run:Test.UniWamp.ScriptEngine.TBR06` 64/64 passed, five repeated runs 300/300, build 0 errors, runner self-tests 1/1/2/3/0, harness builds exit 0, smoke passed, catalog validated, `git diff --check` clean, manifest unchanged. |
+| BR06 tests | VERIFIED | BR06-T01..T64 in `src/tests/Test.UniWamp.ScriptEngine.pas`; `src/test.bat` 300/300 passed, focused `--run:Test.UniWamp.ScriptEngine.TBR06` 64/64 passed, zero-match filter exit 3, five repeated runs 300/300, build 0 errors, runner self-tests 1/1/2/3/0, harness builds exit 0, smoke passed, catalog validated (41 items, 2 disabled), `git diff --check` clean, manifest unchanged. Rerun at the BR06 checkpoint on `29de07044e32e18f4bd5178945712f7dbaa27020`. |
 
 Coverage: 300 DUnitX tests (236 baseline + 64 BR06); `src/build.bat` 0 errors, 34 warnings/hints.
-Native qualification NQ-31..NQ-35 remains open; BR06 uncommitted.
+Native qualification NQ-31..NQ-35 remains open; BR06 committed as `29de07044e32e18f4bd5178945712f7dbaa27020`.
+
+## BR07 status (BR07-D source qualified — native qualification deferred; local checkpoint)
+
+BR07 changes are committed locally on top of `29de07044e32e18f4bd5178945712f7dbaa27020`
+(commit message `fix: preserve hosts data and improve portable configuration and dashboard compatibility (BR07)`;
+exact SHA: `git log -1 --format=%H -- docs/beta-review/BR07-D-checkpoint.md`). Not pushed, not tagged.
+Implemented: portability helpers and BOM-free UTF-8 generated configuration, escaped UTF-8 `env.bat`
+with path validation and quoted echo lines, byte-preserving hosts managed-region editing with
+conflict detection, transactional vhost recovery, dashboard PHP 7.4 compatibility, verified service
+states, bounded whitelisted log reading, error redaction, Unicode-safe PHP CLI `-c` selection, real
+consumer portability verifier with negative controls, and `scripts/verify-br07-dashboard.php`.
+
+| Area | Status | Evidence |
+|---|---|---|
+| BR07 encoding/portability | SOURCE QUALIFIED — NATIVE CONSUMER QUALIFICATION DEFERRED | `PortableFiles.pas`, `TemplateRenderer.pas`, `ConfigGenerator.pas`, `ScriptEngine.pas`; fixtures T01–T15b in `Test.UniWamp.ConfigGenerator.pas` and `BR07D_T01`..`T07` in `Test.UniWamp.ScriptEngine.pas` pass; `scripts/verify-br07-portability.ps1` 140/140 across 7 roots x 5 PHP runtimes x 4 consumers, `-SelfTest` 7/7 negative controls |
+| BR07 hosts preservation/conflict | SOURCE QUALIFIED — NATIVE QUALIFICATION DEFERRED | `HostsFileService.pas` byte-level editor; fixtures T16–T35 in `Test.UniWamp.VHostManager.pas` (`THostsFileBR07Tests`) pass; real hosts file and standard-user token unverified (`NQ-37`) |
+| BR07 vhost recovery | SOURCE QUALIFIED — NATIVE QUALIFICATION DEFERRED | `Core.UniWamp.VHostTransaction.pas` transactional Add/Update/Delete with prior-state capture, rollback, recovery artifacts and primary/secondary error reporting; `HostsFileService.pas` managed-region restore/conflict; `VHostManager.pas` routing and prior-certificate preservation; `Runtime.pas` restart wiring; fixtures T36–T45 plus T36b/T39b/T41b/T43b–T43d/T45b/T45c in `Test.UniWamp.VHostManager.pas` (`TVHostTransactionBR07Tests`) pass; live certificate/restart unverified (`NQ-38`, `NQ-39`) |
+| BR07/13 dashboard compatibility | VERIFIED (local) | `scripts/verify-br07-dashboard.php` exit 0, 15/15 aggregate checks x 5 runtimes (php74/82/83/84/85); PHP 7.4 loopback behavioural checks; Apache-served execution unverified (`NQ-44`) |
+| Tests on current tree | VERIFIED | `src/build.bat` 0 errors/36 warnings; `src/test.bat` 361 found/361 passed (300 existing + 35 BR07-R1 + 18 BR07-B + 1 BR07-C + 7 BR07-D); focused ConfigGenerator 57/57, VHostManager 41/41, ScriptEngine 72/72 (five repeats exit 0); runner self-tests 1/1/2/3/0 and zero-match exit 3; harness builds and smoke exit 0; portability 140/140 and negative controls 7/7; catalog 41/41 unique/2 disabled; manifest unchanged; `git diff --check` exit 0 |
+| BR07 native qualification | OPEN — DEFERRED | `NQ-36`..`NQ-45` in `NATIVE-QUALIFICATION.md` |
+
+See `BR07.md`, `BR07-portability-encoding.md`, `BR07-encoding-contract.md`,
+`BR07-dashboard-compatibility.md`, `BR07-hosts-preservation.md`, `BR07-vhost-recovery.md`,
+`BR07-test-matrix.md`, `BR07-exit-review.md`, `BR07-D-checkpoint.md`.

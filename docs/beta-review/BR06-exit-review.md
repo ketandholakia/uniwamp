@@ -70,6 +70,10 @@ Open implementation gaps from the previous partial state were closed before veri
 1. **Native qualification**: WordPress/WooCommerce stdin prompt, live redacted streaming, UI
    reveal/copy panel exercise, and real project backup/restore remain deferred to a native
    Windows host (NQ-31..NQ-35 in `NATIVE-QUALIFICATION.md`).
-2. **Checkpoint commit** for BR06 has not been created; BR06 is left uncommitted for review.
+2. **Checkpoint commit**: BR06 was reviewed and committed locally as
+   `29de07044e32e18f4bd5178945712f7dbaa27020`. The earlier statement that no check ran after the
+   last edit was superseded by a rerun on the committed tree: build exit 0 (0 errors, 34
+   warnings), `test.bat` 300/300, focused filter 64/64, zero-match filter exit 3, self-tests
+   1/1/2/3/0, five repeats 300/300, harness builds and smoke exit 0.
 3. Residual audit note: log/exception redaction paths are centralized and tested, but every
    diagnostics call site was not exhaustively re-audited.

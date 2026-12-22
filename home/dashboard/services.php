@@ -47,12 +47,12 @@ dashboardRenderLayout($state, 'services', 'Services', static function (array $st
         <div class="mt-4 grid gap-4 sm:grid-cols-2">
           <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <div class="text-sm font-semibold text-slate-950">Apache</div>
-            <div class="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Current status: <?php echo $state['apacheRunning'] ? 'Running' : 'Stopped'; ?></div>
+            <div class="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Current status: <?php echo dashboardH((string) ($state['apacheStatus'] ?? 'Unavailable')); ?></div>
           </div>
 
           <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <div class="text-sm font-semibold text-slate-950">MariaDB</div>
-            <div class="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Current status: <?php echo $state['mariaDbRunning'] ? 'Running' : 'Stopped'; ?></div>
+            <div class="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Current status: <?php echo dashboardH((string) ($state['mariaDbStatus'] ?? 'Unavailable')); ?></div>
           </div>
         </div>
       </article>

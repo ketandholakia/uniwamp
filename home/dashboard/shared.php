@@ -1,9 +1,55 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/compat.php';
+
+const DASHBOARD_LOG_TAIL_BYTES = 65536;
+const DASHBOARD_LOG_MAX_LINES = 200;
+const DASHBOARD_LOG_MAX_LINE_CHARS = 4000;
+const DASHBOARD_PID_MARKER_FRESH_SECONDS = 300;
 
 function dashboardH(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+}
+
+function dashboardStrStartsWith(string $haystack, string $needle): bool
+{
+    if ($needle === '') {
+        return true;
+    }
+    return strlen($haystack) >= strlen($needle)
+        && substr_compare($haystack, $needle, 0, strlen($needle)) === 0;
+}
+
+function dashboardStrContains(string $haystack, string $needle): bool
+{
+    if ($needle === '') {
+        return true;
+    }
+    return strpos($haystack, $needle) !== false;
+}
+
+function dashboardStrEndsWith(string $haystack, string $needle): bool
+{
+    if ($needle === '') {
+        return true;
+    }
+    $needleLength = strlen($needle);
+    if (strlen($haystack) < $needleLength) {
+        return false;
+    }
+    return substr_compare($haystack, $needle, strlen($haystack) - $needleLength, $needleLength) === 0;
+}
+
+function dashboardRedactMessage(string $message, string $root = ''): string
+{
+    $redacted = $message;
+    if ($root !== '') {
+        $redacted = str_ireplace($root, '<root>', $redacted);
+    }
+    $redacted = preg_replace('/\b(password|passwd|pwd|secret|token|apikey|api_key)\s*[:=]\s*\S+/i', '$1=[redacted]', $redacted) ?? $redacted;
+    $redacted = preg_replace('#\b(https?://)[^/\s:@]+:[^/\s@]+@#i', '$1[redacted]@', $redacted) ?? $redacted;
+    return $redacted;
 }
 
 function dashboardCoreLoadConfig(string $configFile): array
@@ -106,7 +152,7 @@ function dashboardCoreProcessExists(int $pid): bool
     }
 
     $result = dashboardRunCommand('tasklist /FI "PID eq ' . $pid . '" /FO CSV /NH');
-    return $result['success'] && str_contains($result['output'], (string) $pid);
+    return $result['success'] && dashboardStrContains($result['output'], (string) $pid);
 }
 
 function dashboardCoreProcessImageName(int $pid): string
@@ -329,7 +375,7 @@ function dashboardCoreLoadEnabledApacheModules(array $config, array $availableMo
 function dashboardCoreApacheModuleLabel(string $module): string
 {
     $base = strtolower(pathinfo($module, PATHINFO_FILENAME));
-    if (str_starts_with($base, 'mod_')) {
+    if (dashboardStrStartsWith($base, 'mod_')) {
         $base = substr($base, 4);
     }
     $base = str_replace(['_', '-'], ' ', $base);
@@ -375,7 +421,7 @@ function dashboardCoreApacheModuleLines(array $modules, string $apacheModuleDir)
             continue;
         }
         $symbol = pathinfo($module, PATHINFO_FILENAME);
-        if (str_starts_with($symbol, 'mod_')) {
+        if (dashboardStrStartsWith($symbol, 'mod_')) {
             $symbol = substr($symbol, 4);
         }
         $lines[] = 'LoadModule ' . $symbol . '_module "' . $modulePath . '"';
@@ -514,10 +560,24 @@ function dashboardPublicConfig(array $config): array
 
 function dashboardLoadState(string $root): array
 {
+    $rootOverride = getenv('UNIWAMP_DASHBOARD_ROOT');
+    if (is_string($rootOverride) && $rootOverride !== '') {
+        $root = $rootOverride;
+    }
     $configFile = $root . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'uniwamp.json';
     $config = dashboardCoreLoadConfig($configFile);
     $paths = dashboardCoreServicePaths($root, $config);
     $config = dashboardCoreRefreshRuntimeState($config, $paths);
+    $apacheVerified = dashboardVerifiedServiceState('apache', $config, $paths, (int) ($config['httpPort'] ?? 8080));
+    $mariaDbVerified = dashboardVerifiedServiceState('mariaDb', $config, $paths, (int) ($config['databasePort'] ?? $config['dbPort'] ?? 3309));
+    $config['apacheState'] = $apacheVerified['state'];
+    $config['mariaDbState'] = $mariaDbVerified['state'];
+    $config['apacheStatus'] = $apacheVerified['label'];
+    $config['mariaDbStatus'] = $mariaDbVerified['label'];
+    $config['apacheRunning'] = $apacheVerified['running'];
+    $config['mariaDbRunning'] = $mariaDbVerified['running'];
+    $config['lastApacheError'] = dashboardRedactMessage((string) ($config['lastApacheError'] ?? ''), $root);
+    $config['lastMariaDbError'] = dashboardRedactMessage((string) ($config['lastMariaDbError'] ?? ''), $root);
 
     $httpPort = (int) ($config['httpPort'] ?? 8080);
     $httpsPort = (int) ($config['httpsPort'] ?? 8443);
@@ -547,7 +607,7 @@ function dashboardLoadState(string $root): array
     }
 
     $logsDir = $root . DIRECTORY_SEPARATOR . 'logs';
-    $activityLines = dashboardReadTail($logsDir . DIRECTORY_SEPARATOR . 'activity.log', 10);
+    $activityLines = dashboardReadPermittedLog($root, 'activity', 10);
     $serviceHistoryLines = array_values(array_filter($activityLines, static fn(string $line): bool => preg_match('/\b(Start all|Apache|MariaDB|Stack|Stop all)\b/i', $line) === 1));
 
     $availablePhpExtensions = dashboardDetectPhpExtensions($paths['phpExtDir']);
@@ -557,6 +617,12 @@ function dashboardLoadState(string $root): array
     $availableApacheModules = dashboardCoreDetectApacheModules($root . DIRECTORY_SEPARATOR . 'runtime' . DIRECTORY_SEPARATOR . 'apache' . DIRECTORY_SEPARATOR . 'modules');
     $enabledApacheModules = dashboardCoreLoadEnabledApacheModules($config, $availableApacheModules);
     $publicConfig = dashboardPublicConfig($config);
+    $publicConfig['apacheState'] = $config['apacheState'];
+    $publicConfig['mariaDbState'] = $config['mariaDbState'];
+    $publicConfig['apacheStatus'] = $config['apacheStatus'];
+    $publicConfig['mariaDbStatus'] = $config['mariaDbStatus'];
+    $publicConfig['lastApacheError'] = dashboardRedactMessage((string) ($publicConfig['lastApacheError'] ?? ''), $root);
+    $publicConfig['lastMariaDbError'] = dashboardRedactMessage((string) ($publicConfig['lastMariaDbError'] ?? ''), $root);
 
     $adminerUrl = sprintf(
         'http://%s:%d/adminer/index.php?%s',
@@ -582,8 +648,10 @@ function dashboardLoadState(string $root): array
         'stackHealth' => dashboardIsStackRunning($config) ? 'Healthy' : ((!empty($config['apacheRunning']) || !empty($config['mariaDbRunning'])) ? 'Partial' : 'Stopped'),
         'apacheRunning' => !empty($config['apacheRunning']),
         'mariaDbRunning' => !empty($config['mariaDbRunning']),
-        'apacheStatus' => !empty($config['apacheRunning']) ? 'Started' : 'Stopped',
-        'mariaStatus' => !empty($config['mariaDbRunning']) ? 'Started' : 'Stopped',
+        'apacheStatus' => (string) ($config['apacheStatus'] ?? 'Unknown'),
+        'mariaStatus' => (string) ($config['mariaDbStatus'] ?? 'Unknown'),
+        'apacheState' => (string) ($config['apacheState'] ?? 'unknown'),
+        'mariaDbState' => (string) ($config['mariaDbState'] ?? 'unknown'),
         'projectCount' => $projectCount,
         'vhostCount' => count($vhosts),
         'vhostProjectCount' => $vhostProjectCount,
@@ -615,21 +683,7 @@ function dashboardLoadState(string $root): array
 
 function dashboardReadTail(string $file, int $maxLines = 10): array
 {
-    if (!is_file($file)) {
-        return [];
-    }
-
-    $content = trim((string) file_get_contents($file));
-    if ($content === '') {
-        return [];
-    }
-
-    $lines = preg_split("/\r\n|\n|\r/", $content) ?: [];
-    if (count($lines) > $maxLines) {
-        $lines = array_slice($lines, -$maxLines);
-    }
-
-    return array_values(array_filter(array_map('trim', $lines), static fn(string $line): bool => $line !== ''));
+    return dashboardReadBoundedTail($file, $maxLines, DASHBOARD_LOG_TAIL_BYTES);
 }
 
 function dashboardHandleRequest(array $state): void

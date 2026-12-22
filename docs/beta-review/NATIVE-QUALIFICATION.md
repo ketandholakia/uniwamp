@@ -334,3 +334,71 @@ exit 1). Full execution is deferred to the native host under NQ-01..NQ-06. Behav
   - Reason for deferral: local verification passed in this environment (build 0 errors, 300/300
     tests, focused 64/64, self-tests 1/1/2/3/0, harness builds exit 0, smoke passed); harness
     executables were compiled but not run here due to sandbox restrictions.
+
+## BR07 Native Qualification Items (open, release-blocking)
+
+- **NQ-36 — Actual Apache startup with generated configuration.** On a qualified Windows host
+  start Apache through the lifecycle gate using `httpd.conf` generated for Unicode, spaces,
+  parentheses and ampersand roots; confirm Apache accepts the configuration, binds the configured
+  port, serves the document root, writes logs to the generated paths and stops cleanly.
+  - Reason for deferral: `httpd.exe -t -f <generated httpd.conf>` returned `Syntax OK` for all
+    7 root kinds, but no live Apache process was started in this environment.
+- **NQ-37 — Disposable Windows hosts integration and standard-user access-denied behavior.** With
+  administrator rights on a disposable Windows hosts file, exercise add/update/delete of the
+  managed UniWamp block, confirm unmanaged entries, BOM, comments and line endings are preserved,
+  backup/normalization behavior matches fixtures, and concurrent edits are not overwritten; then
+  repeat as a standard user and confirm the original file is untouched with the actionable
+  Administrator message.
+  - Reason for deferral: hosts editing is covered by byte-level fixtures with injected
+    access-denied and write failures; the real system hosts file and a limited Windows token were
+    not used.
+- **NQ-38 — Native vhost certificate creation and rollback.** On a qualified host with the bundled
+  OpenSSL toolchain, create a new SSL vhost, confirm the certificate/key are generated for the
+  requested hostname, and inject a later failure to confirm prior certificate/key and project
+  files survive rollback; also exercise failed built-in generation preserving prior files.
+  - Reason for deferral: rollback uses synthetic certificates and a deterministic certificate
+    generator; no live certificate was issued or verified by a TLS client.
+- **NQ-39 — Real Apache restart recovery.** With Apache running, perform Add/Update/Delete vhost
+  operations that require an Apache restart, confirm the restart goes through the lifecycle gate
+  and that a restart/readiness failure restores the previous configuration, hosts block,
+  certificates and service state, with retry succeeding and recovery artifacts readable.
+  - Reason for deferral: restart, readiness and start are injected collaborators in DUnitX; live
+    Apache restart and readiness were not exercised.
+- **NQ-40 — Actual MariaDB startup with Unicode paths.** Initialize a disposable MariaDB data
+  directory under Unicode and special-character roots and start MariaDB through the lifecycle
+  gate using the generated `mariadb.ini`; confirm startup, socket/pid/log paths, authenticated
+  shutdown and credential cleanup.
+  - Reason for deferral: `mariadbd --verbose --help` and `my_print_defaults` parsed the generated
+    option file for all 7 root kinds; the server was not started and the data directory was not
+    initialized.
+- **NQ-41 — Apache `PHPIniDir` configuration selection.** Load a bundled PHP module in live
+  Apache using the generated `httpd.conf`/`php.ini` (including Unicode and special-character
+  roots), confirm `php_ini_loaded_file()` points at the generated `php.ini` and directives take
+  effect.
+  - Reason for deferral: only `httpd -t` configuration validation ran; live Apache module loading
+    was not performed.
+- **NQ-42 — PHP CLI configuration from different working directories.** On a normal Windows host
+  confirm the Script Manager's relative `-c` resolution loads the generated `php.ini` for
+  script steps with different working directories and Unicode roots, that an ASCII absolute `-c`
+  path keeps its existing behavior, and that non-ASCII roots without an ASCII-safe relative path
+  fail with the actionable error.
+  - Reason for deferral: the relative `-c` behavior is pinned by DUnitX fixtures and the ACP 1252
+    CLI matrix; interactive Script Manager runs and other code pages were not executed.
+- **NQ-43 — Generated environment script behavior.** Open the generated `env.bat` in an
+  interactive child `cmd.exe`, run project commands, and confirm echoed path lines remain inside
+  their `if`/`else` block for roots containing `(`, `)`, `&`, `%`, `!` and Unicode; confirm code
+  page and parent environment changes are scoped to the child session.
+  - Reason for deferral: `env.bat` was executed in disposable child `cmd.exe` processes by the
+    portability verifier for all 7 roots; an interactive terminal session and non-ASCII console
+    fonts/input were not exercised.
+- **NQ-44 — Dashboard behavior under actual Apache.** Serve the dashboard through live Apache
+  with the bundled PHP 7.4 runtime, confirm pages load without warnings/fatals, service states
+  reflect real lifecycle state, logs tail with UTF-8 content, and credential-free diagnostics hold.
+  - Reason for deferral: dashboard scenarios ran on a loopback-only PHP 7.4 built-in server with
+    disposable fixtures; Apache-served execution was not tested.
+- **NQ-45 — VCL visual acceptance.** In a desktop session visually confirm BR07 messages and
+  controls: portable path validation errors, vhost rollback/recovery-required dialogs and
+  retained-artifact paths, hosts conflict/Administrator guidance, dashboard compatibility
+  notices and recovery status presentation.
+  - Reason for deferral: the application compiles and unit fixtures cover the underlying
+    results, but the UI was not visually exercised in this environment.

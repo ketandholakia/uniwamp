@@ -13,7 +13,7 @@ if ($query !== '') {
     $needle = strtolower($query);
     $filteredProjects = array_values(array_filter($state['projects'], static function (array $project) use ($needle): bool {
         $haystack = strtolower(implode(' ', [$project['name'], $project['mode'], $project['url'], $project['path']]));
-        return str_contains($haystack, $needle);
+        return dashboardStrContains($haystack, $needle);
     }));
 }
 

@@ -13,7 +13,8 @@ uses
   Core.UniWamp.Interfaces,
   Core.UniWamp.TemplateRenderer,
   Core.UniWamp.Security,
-  Core.UniWamp.AtomicFile;
+  Core.UniWamp.AtomicFile,
+  Core.UniWamp.PortableFiles;
 
 type
   TConfigurationGenerator = class(TInterfacedObject, IConfigurationGenerator)
@@ -256,13 +257,16 @@ begin
   Values := TDictionary<string, string>.Create;
   try
     Values.Add('DB_PORT', FConfig.DatabasePort.ToString);
-    Values.Add('MARIADB_DIR', MariaDbDir);
-    Values.Add('MARIADB_DATA_DIR', MariaDbDataDir);
-    Values.Add('TMP_DIR', TmpDir);
-    Values.Add('LOGS_DIR', LogsDir);
-    TemplateText := TFile.ReadAllText(FPaths.MariaDbTemplateFile, TEncoding.UTF8);
+    Values.Add('MARIADB_DIR', '"' + MariaDbDir + '"');
+    Values.Add('MARIADB_DATA_DIR', '"' + MariaDbDataDir + '"');
+    Values.Add('TMP_DIR', '"' + TmpDir + '"');
+    Values.Add('LOGS_DIR', '"' + LogsDir + '"');
+    Values.Add('MARIADB_SOCKET_FILE', '"' + TmpDir + '/mariadb.sock"');
+    Values.Add('MARIADB_PID_FILE', '"' + LogsDir + '/mariadb.pid"');
+    Values.Add('MARIADB_LOG_ERROR_FILE', '"' + LogsDir + '/mariadb-error.log"');
+    TemplateText := StripUtf8Bom(TFile.ReadAllText(FPaths.MariaDbTemplateFile, TEncoding.UTF8));
     RenderedText := TTemplateRenderer.RenderTemplate(TemplateText, Values);
-    AtomicWriteTextFile(OutputPath(FPaths.MariaDbIniFile), RenderedText, TEncoding.ASCII);
+    AtomicWriteUtf8NoBomFile(OutputPath(FPaths.MariaDbIniFile), RenderedText);
   finally
     Values.Free;
   end;
@@ -316,6 +320,27 @@ procedure TConfigurationGenerator.GenerateEnvBat(const WorkingDir, SelectedPhpDi
 var
   Lines: TStringList;
   ResolvedWorkingDir: string;
+  Escaped: string;
+  ErrorMessage: string;
+
+  procedure AddSet(const Name, Value: string);
+  var
+    EscapedValue, MessageText: string;
+  begin
+    if not EscapeBatchSetValue(Value, EscapedValue, MessageText) then
+      raise EArgumentException.Create(MessageText);
+    Lines.Add('set "' + Name + '=' + EscapedValue + '"');
+  end;
+
+  procedure AddPathEntry(const DirectoryName: string);
+  var
+    EscapedValue, MessageText: string;
+  begin
+    if not EscapeBatchSetValue(DirectoryName, EscapedValue, MessageText) then
+      raise EArgumentException.Create(MessageText);
+    Lines.Add('set "PATH=' + EscapedValue + ';%PATH%"');
+  end;
+
 begin
   EnsureDirectory(FPaths.GeneratedConfigDir);
   ResolvedWorkingDir := Trim(WorkingDir);
@@ -323,45 +348,49 @@ begin
     ResolvedWorkingDir := FConfig.DocumentRoot;
   Lines := TStringList.Create;
   try
+    Lines.LineBreak := #13#10;
     Lines.Add('@echo off');
+    Lines.Add('chcp 65001 >nul');
     Lines.Add('title UniWamp Cmder');
     Lines.Add('color 0A');
-    Lines.Add('set "UNIWAMP_ROOT=' + FPaths.AppRoot + '"');
-    Lines.Add('set "UNIWAMP_DOCROOT=' + ResolvedWorkingDir + '"');
-    Lines.Add('set "UNIWAMP_MARIADB_BIN=' + FPaths.MariaDbBinDir + '"');
-    Lines.Add('set "UNIWAMP_PHP_VERSION=' + FConfig.SelectedPhpVersion + '"');
-    Lines.Add('set "PHPRC=' + FPaths.GeneratedConfigDir + '"');
-    Lines.Add('set "UNIWAMP_NODE_VERSION=' + FConfig.SelectedNodeVersion + '"');
+    AddSet('UNIWAMP_ROOT', FPaths.AppRoot);
+    AddSet('UNIWAMP_DOCROOT', ResolvedWorkingDir);
+    AddSet('UNIWAMP_MARIADB_BIN', FPaths.MariaDbBinDir);
+    AddSet('UNIWAMP_PHP_VERSION', FConfig.SelectedPhpVersion);
+    AddSet('PHPRC', FPaths.GeneratedConfigDir);
+    AddSet('UNIWAMP_NODE_VERSION', FConfig.SelectedNodeVersion);
     if FConfig.SelectedPhpVersion <> '' then
     begin
-      Lines.Add('set "PHP_HOME=' + SelectedPhpDir + '"');
-      Lines.Add('set "PHP_BIN=' + SelectedPhpDir + '"');
-      Lines.Add('set "PATH=' + SelectedPhpDir + ';%PATH%"');
+      AddSet('PHP_HOME', SelectedPhpDir);
+      AddSet('PHP_BIN', SelectedPhpDir);
+      AddPathEntry(SelectedPhpDir);
     end;
     if FConfig.SelectedNodeVersion <> '' then
     begin
-      Lines.Add('set "NODE_HOME=' + SelectedNodeDir + '"');
-      Lines.Add('set "NODE_BIN=' + SelectedNodeDir + '"');
-      Lines.Add('set "PATH=' + SelectedNodeDir + ';%PATH%"');
+      AddSet('NODE_HOME', SelectedNodeDir);
+      AddSet('NODE_BIN', SelectedNodeDir);
+      AddPathEntry(SelectedNodeDir);
     end;
-    Lines.Add('set "COMPOSER_HOME=' + FPaths.ComposerDir + '"');
-    Lines.Add('set "PATH=' + FPaths.ComposerDir + ';%PATH%"');
-    Lines.Add('set "GIT_HOME=' + FPaths.GitDir + '"');
-    Lines.Add('set "PATH=' + TPath.Combine(FPaths.GitDir, 'cmd') + ';%PATH%"');
-    Lines.Add('set "PATH=' + FPaths.MariaDbBinDir + ';%PATH%"');
-    Lines.Add('echo  PHP: %UNIWAMP_PHP_VERSION%  -  %PHP_HOME%');
+    AddSet('COMPOSER_HOME', FPaths.ComposerDir);
+    AddPathEntry(FPaths.ComposerDir);
+    AddSet('GIT_HOME', FPaths.GitDir);
+    AddPathEntry(TPath.Combine(FPaths.GitDir, 'cmd'));
+    AddPathEntry(FPaths.MariaDbBinDir);
+    Lines.Add('echo  PHP: %UNIWAMP_PHP_VERSION%  -  "%PHP_HOME%"');
     Lines.Add('if "%UNIWAMP_NODE_VERSION%"=="" (');
       Lines.Add('  echo  Node: not selected');
     Lines.Add(') else (');
-      Lines.Add('  echo  Node: %UNIWAMP_NODE_VERSION%  -  %NODE_HOME%');
+      Lines.Add('  echo  Node: %UNIWAMP_NODE_VERSION%  -  "%NODE_HOME%"');
     Lines.Add(')');
-    Lines.Add('echo  Composer: %COMPOSER_HOME%');
-    Lines.Add('echo  Git: %GIT_HOME%');
-    Lines.Add('echo  Working path: %UNIWAMP_DOCROOT%');
-    Lines.Add('echo  MariaDB bin: %UNIWAMP_MARIADB_BIN%');
+    Lines.Add('echo  Composer: "%COMPOSER_HOME%"');
+    Lines.Add('echo  Git: "%GIT_HOME%"');
+    Lines.Add('echo  Working path: "%UNIWAMP_DOCROOT%"');
+    Lines.Add('echo  MariaDB bin: "%UNIWAMP_MARIADB_BIN%"');
     Lines.Add('echo.');
-    Lines.Add('cd /d "' + ResolvedWorkingDir + '"');
-    Lines.SaveToFile(OutputPath(FPaths.EnvBatFile), TEncoding.ASCII);
+    if not EscapeBatchSetValue(ResolvedWorkingDir, Escaped, ErrorMessage) then
+      raise EArgumentException.Create(ErrorMessage);
+    Lines.Add('cd /d "' + Escaped + '"');
+    AtomicWriteUtf8NoBomFile(OutputPath(FPaths.EnvBatFile), Lines.Text);
   finally
     Lines.Free;
   end;

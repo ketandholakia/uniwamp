@@ -16,7 +16,9 @@ uses
   Core.UniWamp.HostsFileService,
   Core.UniWamp.PackageManager,
   Core.UniWamp.Interfaces,
-  Core.UniWamp.Security;
+  Core.UniWamp.Security,
+  Core.UniWamp.PortableFiles,
+  Core.UniWamp.VHostTransaction;
 
 type
   TVHostManager = class(TInterfacedObject, IVHostManager)
@@ -24,11 +26,23 @@ type
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
     FHostsFilePathOverride: string;
+    FCertificateGenerator: TVHostCertificateProc;
+    FConfigPersister: TVHostStageProc;
+    FApacheConfigGenerator: TVHostStageProc;
+    FApacheIsRunning: TVHostBooleanFunc;
+    FApacheRestart: TVHostStageProc;
+    FApacheWaitReady: TVHostStageProc;
+    FApacheStart: TVHostStageProc;
+    FRollbackStepFilter: TVHostRollbackFilter;
+    FHostsServiceConfigurator: THostsServiceConfigureProc;
   private
     procedure EnsureVHostStarterPage(const ServerName, DocumentRoot: string);
     function BuildManagedSslDir(const ServerName: string): string;
-    function IsPathUnderRoot(const CandidatePath, RootPath: string): Boolean;
-    procedure DeleteManagedSslFileIfOwned(const FileName, ManagedDir: string);
+    function PrepareDocumentRoot(const Operation: TVHostOperationKind;
+      const ServerName, DocumentRoot: string; out ErrorMessage: string): Boolean;
+    function CertificateGeneratorAdapter(const CommonName, CertFile, KeyFile: string;
+      out ErrorMessage: string): Boolean;
+    function BuildTransaction: TVHostTransaction;
   public
     constructor Create(const Paths: TAppPaths; Config: TUniWampConfig;
       const AHostsFilePathOverride: string = '');
@@ -40,6 +54,15 @@ type
     function GenerateSslCertificateFor(const CommonName, CertFile, KeyFile: string): TRuntimeActionResult;
     function RefreshVHostSslCertificate(const ServerName: string): TRuntimeActionResult;
     function EnsureDefaultSslCertificate(out ErrorMessage: string): Boolean;
+    property CertificateGenerator: TVHostCertificateProc read FCertificateGenerator write FCertificateGenerator;
+    property ConfigPersister: TVHostStageProc read FConfigPersister write FConfigPersister;
+    property ApacheConfigGenerator: TVHostStageProc read FApacheConfigGenerator write FApacheConfigGenerator;
+    property ApacheIsRunning: TVHostBooleanFunc read FApacheIsRunning write FApacheIsRunning;
+    property ApacheRestart: TVHostStageProc read FApacheRestart write FApacheRestart;
+    property ApacheWaitReady: TVHostStageProc read FApacheWaitReady write FApacheWaitReady;
+    property ApacheStart: TVHostStageProc read FApacheStart write FApacheStart;
+    property RollbackStepFilter: TVHostRollbackFilter read FRollbackStepFilter write FRollbackStepFilter;
+    property HostsServiceConfigurator: THostsServiceConfigureProc read FHostsServiceConfigurator write FHostsServiceConfigurator;
   end;
 
 implementation
@@ -53,31 +76,6 @@ begin
   SslDirName := StringReplace(SslDirName, '/', '_', [rfReplaceAll]);
   SslDirName := StringReplace(SslDirName, '\', '_', [rfReplaceAll]);
   Result := TPath.Combine(FPaths.SslDir, TPath.Combine('vhosts', SslDirName));
-end;
-
-function TVHostManager.IsPathUnderRoot(const CandidatePath, RootPath: string): Boolean;
-var
-  Candidate: string;
-  Root: string;
-begin
-  Candidate := ExpandFileName(CandidatePath);
-  Root := IncludeTrailingPathDelimiter(ExpandFileName(RootPath));
-  Result := SameText(Candidate, ExcludeTrailingPathDelimiter(Root)) or
-    (Pos(LowerCase(Root), LowerCase(IncludeTrailingPathDelimiter(Candidate))) = 1);
-end;
-
-procedure TVHostManager.DeleteManagedSslFileIfOwned(const FileName, ManagedDir: string);
-var
-  CanonicalFileName: string;
-begin
-  if Trim(FileName) = '' then
-    Exit;
-  CanonicalFileName := ExpandFileName(FileName);
-  if not FileExists(CanonicalFileName) then
-    Exit;
-  if not IsPathUnderRoot(CanonicalFileName, ManagedDir) then
-    Exit;
-  TFile.Delete(CanonicalFileName);
 end;
 
 procedure TVHostManager.EnsureVHostStarterPage(const ServerName, DocumentRoot: string);
@@ -112,93 +110,116 @@ begin
   FHostsFilePathOverride := AHostsFilePathOverride;
 end;
 
+function TVHostManager.PrepareDocumentRoot(const Operation: TVHostOperationKind;
+  const ServerName, DocumentRoot: string; out ErrorMessage: string): Boolean;
+begin
+  ErrorMessage := '';
+  try
+    EnsureDirectory(DocumentRoot);
+    if Operation = vhoAdd then
+      EnsureVHostStarterPage(ServerName, DocumentRoot);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      ErrorMessage := E.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+function TVHostManager.CertificateGeneratorAdapter(const CommonName, CertFile,
+  KeyFile: string; out ErrorMessage: string): Boolean;
+var
+  ResultInfo: TRuntimeActionResult;
+begin
+  ResultInfo := GenerateSslCertificateFor(CommonName, CertFile, KeyFile);
+  Result := ResultInfo.Success;
+  ErrorMessage := ResultInfo.Message;
+end;
+
+function TVHostManager.BuildTransaction: TVHostTransaction;
+begin
+  Result := TVHostTransaction.Create(FPaths, FConfig, FHostsFilePathOverride);
+  Result.PrepareDocumentRoot := PrepareDocumentRoot;
+  if Assigned(FCertificateGenerator) then
+    Result.CertificateGenerator := FCertificateGenerator
+  else
+    Result.CertificateGenerator := CertificateGeneratorAdapter;
+  if Assigned(FConfigPersister) then
+    Result.ConfigPersister := FConfigPersister;
+  if Assigned(FApacheConfigGenerator) then
+    Result.ApacheConfigGenerator := FApacheConfigGenerator;
+  if Assigned(FApacheIsRunning) then
+    Result.ApacheIsRunning := FApacheIsRunning;
+  if Assigned(FApacheRestart) then
+    Result.ApacheRestart := FApacheRestart;
+  if Assigned(FApacheWaitReady) then
+    Result.ApacheWaitReady := FApacheWaitReady;
+  if Assigned(FApacheStart) then
+    Result.ApacheStart := FApacheStart;
+  if Assigned(FRollbackStepFilter) then
+    Result.RollbackStepFilter := FRollbackStepFilter;
+  if Assigned(FHostsServiceConfigurator) then
+    Result.ConfigureHostsService := FHostsServiceConfigurator;
+end;
+
 function TVHostManager.AddVHost(const ServerName, DocumentRoot, ServerAliases: string;
   EnableSsl: Boolean): TRuntimeActionResult;
 var
   Entry: TVHostEntry;
-  HostsError: string;
-  ConfigGenerator: TConfigurationGenerator;
-  HostsFileService: THostsFileService;
   NormalizedServerName: string;
   NormalizedDocumentRoot: string;
   NormalizedAliases: string;
   ErrorMessage: string;
   ManagedSslDir: string;
+  Transaction: TVHostTransaction;
+  Outcome: TVHostTransactionResult;
 begin
+  Result.Success := False;
+  Result.Message := '';
+
   if not ValidateServerName(ServerName, NormalizedServerName, ErrorMessage) then
   begin
-    Result.Success := False;
     Result.Message := ErrorMessage;
     Exit;
   end;
 
   if not ValidateDocumentRoot(DocumentRoot, NormalizedDocumentRoot, ErrorMessage) then
   begin
-    Result.Success := False;
     Result.Message := ErrorMessage;
     Exit;
   end;
 
   if not ValidateServerAliases(ServerAliases, NormalizedAliases, ErrorMessage) then
   begin
-    Result.Success := False;
     Result.Message := ErrorMessage;
     Exit;
   end;
 
-  EnsureDirectory(NormalizedDocumentRoot);
-  EnsureVHostStarterPage(NormalizedServerName, NormalizedDocumentRoot);
+  Entry := Default(TVHostEntry);
   Entry.ServerName := NormalizedServerName;
   Entry.ServerAliases := NormalizedAliases;
   Entry.DocumentRoot := NormalizedDocumentRoot;
   Entry.EnableSsl := EnableSsl;
   Entry.SslCertFile := '';
   Entry.SslKeyFile := '';
+  ManagedSslDir := '';
   if EnableSsl then
   begin
     ManagedSslDir := BuildManagedSslDir(NormalizedServerName);
     Entry.SslCertFile := TPath.Combine(ManagedSslDir, 'server.crt');
     Entry.SslKeyFile := TPath.Combine(ManagedSslDir, 'server.key');
-    Result := GenerateSslCertificateFor(NormalizedServerName, Entry.SslCertFile, Entry.SslKeyFile);
-    if not Result.Success then
-      Exit;
-  end;
-  FConfig.AddOrUpdateVHost(Entry);
-  ConfigGenerator := TConfigurationGenerator.Create(FPaths, FConfig);
-  try
-    ConfigGenerator.GenerateVHostConfig;
-  finally
-    ConfigGenerator.Free;
-  end;
-  HostsFileService := THostsFileService.Create(FPaths, FConfig, FHostsFilePathOverride);
-  try
-    if HostsFileService.SyncHostsFile(HostsError) then
-    begin
-      Result.Success := True;
-      Result.Message := 'VHost saved: ' + NormalizedServerName;
-      Exit;
-    end;
-  finally
-    HostsFileService.Free;
   end;
 
-  FConfig.DeleteVHost(NormalizedServerName);
-  ConfigGenerator := TConfigurationGenerator.Create(FPaths, FConfig);
+  Transaction := BuildTransaction;
   try
-    ConfigGenerator.GenerateVHostConfig;
+    Transaction.Run(vhoAdd, Default(TVHostEntry), Entry, EnableSsl, '', ManagedSslDir, Outcome);
   finally
-    ConfigGenerator.Free;
+    Transaction.Free;
   end;
-  if EnableSsl then
-  begin
-    ManagedSslDir := BuildManagedSslDir(NormalizedServerName);
-    DeleteManagedSslFileIfOwned(Entry.SslCertFile, ManagedSslDir);
-    DeleteManagedSslFileIfOwned(Entry.SslKeyFile, ManagedSslDir);
-    if TDirectory.Exists(ManagedSslDir) and TDirectory.IsEmpty(ManagedSslDir) then
-      TDirectory.Delete(ManagedSslDir);
-  end;
-  Result.Success := False;
-  Result.Message := 'VHost save failed: ' + HostsError;
+  Result.Success := Outcome.Success;
+  Result.Message := Outcome.Message;
 end;
 
 function TVHostManager.UpdateVHost(const OldServerName, NewServerName, DocumentRoot,
@@ -206,76 +227,67 @@ function TVHostManager.UpdateVHost(const OldServerName, NewServerName, DocumentR
 var
   OldEntry: TVHostEntry;
   NewEntry: TVHostEntry;
-  Found: Boolean;
   VHost: TVHostEntry;
+  Found: Boolean;
+  NormalizedOldServerName: string;
   NormalizedNewServerName: string;
   NormalizedDocumentRoot: string;
   NormalizedAliases: string;
   ErrorMessage: string;
   OldManagedSslDir: string;
   NewManagedSslDir: string;
-  HostsError: string;
-  ConfigGenerator: TConfigurationGenerator;
-  HostsFileService: THostsFileService;
   ServerNameChanged: Boolean;
   SslWasEnabled: Boolean;
+  GenerateCertificate: Boolean;
+  Transaction: TVHostTransaction;
+  Outcome: TVHostTransactionResult;
 begin
-  // Validate new fields
+  Result.Success := False;
+  Result.Message := '';
+
   if not ValidateServerName(NewServerName, NormalizedNewServerName, ErrorMessage) then
   begin
-    Result.Success := False;
     Result.Message := ErrorMessage;
     Exit;
   end;
-
   if not ValidateDocumentRoot(DocumentRoot, NormalizedDocumentRoot, ErrorMessage) then
   begin
-    Result.Success := False;
     Result.Message := ErrorMessage;
     Exit;
   end;
-
   if not ValidateServerAliases(ServerAliases, NormalizedAliases, ErrorMessage) then
   begin
-    Result.Success := False;
     Result.Message := ErrorMessage;
     Exit;
   end;
 
-  // Find the old entry
+  NormalizedOldServerName := Trim(OldServerName);
+  ServerNameChanged := not SameText(NormalizedOldServerName, NormalizedNewServerName);
+
   Found := False;
   OldEntry := Default(TVHostEntry);
   for VHost in FConfig.VHosts do
-    if SameText(VHost.ServerName, OldServerName) then
+    if SameText(VHost.ServerName, NormalizedOldServerName) then
     begin
       OldEntry := VHost;
       Found := True;
       Break;
     end;
-
   if not Found then
   begin
-    Result.Success := False;
     Result.Message := 'VHost not found: ' + OldServerName;
     Exit;
   end;
 
-  ServerNameChanged := not SameText(OldServerName, NormalizedNewServerName);
-  SslWasEnabled := OldEntry.EnableSsl;
-
-  // Guard: new name must not already exist (unless it is the same entry)
   if ServerNameChanged then
     for VHost in FConfig.VHosts do
       if SameText(VHost.ServerName, NormalizedNewServerName) then
       begin
-        Result.Success := False;
         Result.Message := 'A vHost with the server name "' + NormalizedNewServerName + '" already exists.';
         Exit;
       end;
 
-  EnsureDirectory(NormalizedDocumentRoot);
-
-  // Build new entry - preserve pinned sync profiles from old entry
+  SslWasEnabled := OldEntry.EnableSsl;
   NewEntry := Default(TVHostEntry);
   NewEntry.ServerName := NormalizedNewServerName;
   NewEntry.ServerAliases := NormalizedAliases;
@@ -284,137 +296,69 @@ begin
   NewEntry.PinnedSyncUploadProfile := OldEntry.PinnedSyncUploadProfile;
   NewEntry.PinnedSyncDownloadProfile := OldEntry.PinnedSyncDownloadProfile;
 
-  OldManagedSslDir := BuildManagedSslDir(OldServerName);
+  OldManagedSslDir := BuildManagedSslDir(OldEntry.ServerName);
   NewManagedSslDir := BuildManagedSslDir(NormalizedNewServerName);
+  GenerateCertificate := False;
 
   if EnableSsl then
   begin
     NewEntry.SslCertFile := TPath.Combine(NewManagedSslDir, 'server.crt');
     NewEntry.SslKeyFile := TPath.Combine(NewManagedSslDir, 'server.key');
-    // Re-generate cert if SSL is being enabled, or if the server name changed
-    if not SslWasEnabled or ServerNameChanged or
-       not FileExists(NewEntry.SslCertFile) or not FileExists(NewEntry.SslKeyFile) then
-    begin
-      Result := GenerateSslCertificateFor(NormalizedNewServerName, NewEntry.SslCertFile, NewEntry.SslKeyFile);
-      if not Result.Success then
-        Exit;
-    end
+    if (not SslWasEnabled) or ServerNameChanged or
+       (not FileExists(NewEntry.SslCertFile)) or (not FileExists(NewEntry.SslKeyFile)) then
+      GenerateCertificate := True
     else
     begin
-      // Keep existing cert paths if SSL stays on and name did not change
       NewEntry.SslCertFile := OldEntry.SslCertFile;
       NewEntry.SslKeyFile := OldEntry.SslKeyFile;
     end;
   end;
 
-  // Remove old entry, insert new
-  FConfig.DeleteVHost(OldServerName);
-  FConfig.AddOrUpdateVHost(NewEntry);
-
-  ConfigGenerator := TConfigurationGenerator.Create(FPaths, FConfig);
+  Transaction := BuildTransaction;
   try
-    ConfigGenerator.GenerateVHostConfig;
+    Transaction.Run(vhoUpdate, OldEntry, NewEntry, GenerateCertificate,
+      OldManagedSslDir, NewManagedSslDir, Outcome);
   finally
-    ConfigGenerator.Free;
+    Transaction.Free;
   end;
-
-  HostsFileService := THostsFileService.Create(FPaths, FConfig, FHostsFilePathOverride);
-  try
-    if not HostsFileService.SyncHostsFile(HostsError) then
-    begin
-      // Roll back config change
-      FConfig.DeleteVHost(NormalizedNewServerName);
-      FConfig.AddOrUpdateVHost(OldEntry);
-      ConfigGenerator := TConfigurationGenerator.Create(FPaths, FConfig);
-      try
-        ConfigGenerator.GenerateVHostConfig;
-      finally
-        ConfigGenerator.Free;
-      end;
-      Result.Success := False;
-      Result.Message := 'VHost update failed (hosts file): ' + HostsError;
-      Exit;
-    end;
-  finally
-    HostsFileService.Free;
-  end;
-
-  // Clean up old SSL cert files if SSL was disabled or server name changed
-  if SslWasEnabled and (not EnableSsl or ServerNameChanged) then
-  begin
-    DeleteManagedSslFileIfOwned(OldEntry.SslCertFile, OldManagedSslDir);
-    DeleteManagedSslFileIfOwned(OldEntry.SslKeyFile, OldManagedSslDir);
-    if TDirectory.Exists(OldManagedSslDir) and TDirectory.IsEmpty(OldManagedSslDir) then
-      TDirectory.Delete(OldManagedSslDir);
-  end;
-
-  Result.Success := True;
-  Result.Message := 'VHost updated: ' + NormalizedNewServerName;
+  Result.Success := Outcome.Success;
+  Result.Message := Outcome.Message;
 end;
+
 function TVHostManager.DeleteVHost(const ServerName: string): TRuntimeActionResult;
 var
-  Entry: TVHostEntry;
+  OldEntry: TVHostEntry;
   VHost: TVHostEntry;
-  HostsError: string;
-  PendingConfig: TUniWampConfig;
-  ConfigGenerator: TConfigurationGenerator;
-  HostsFileService: THostsFileService;
-  ManagedSslDir: string;
+  Found: Boolean;
+  OldManagedSslDir: string;
+  Transaction: TVHostTransaction;
+  Outcome: TVHostTransactionResult;
 begin
-  Entry.ServerName := '';
-  Entry.ServerAliases := '';
-  Entry.DocumentRoot := '';
-  Entry.EnableSsl := False;
-  Entry.SslCertFile := '';
-  Entry.SslKeyFile := '';
-  Entry.PinnedSyncUploadProfile := '';
-  Entry.PinnedSyncDownloadProfile := '';
+  Result.Success := False;
+  Result.Message := '';
+
+  Found := False;
+  OldEntry := Default(TVHostEntry);
   for VHost in FConfig.VHosts do
     if SameText(VHost.ServerName, ServerName) then
     begin
-      Entry := VHost;
+      OldEntry := VHost;
+      Found := True;
       Break;
     end;
+  if not Found then
+    OldEntry.ServerName := ServerName;
 
-  PendingConfig := TUniWampConfig.Create;
+  OldManagedSslDir := BuildManagedSslDir(OldEntry.ServerName);
+  Transaction := BuildTransaction;
   try
-    PendingConfig.HostName := FConfig.HostName;
-    PendingConfig.ReplaceVHosts(FConfig.VHosts);
-    PendingConfig.DeleteVHost(ServerName);
-    HostsFileService := THostsFileService.Create(FPaths, PendingConfig, FHostsFilePathOverride);
-    try
-      if not HostsFileService.SyncHostsFile(HostsError) then
-      begin
-        Result.Success := False;
-        Result.Message := 'VHost remove failed: ' + HostsError;
-        Exit;
-      end;
-    finally
-      HostsFileService.Free;
-    end;
+    Transaction.Run(vhoDelete, OldEntry, Default(TVHostEntry), False,
+      OldManagedSslDir, '', Outcome);
   finally
-    PendingConfig.Free;
+    Transaction.Free;
   end;
-
-  FConfig.DeleteVHost(ServerName);
-  ConfigGenerator := TConfigurationGenerator.Create(FPaths, FConfig);
-  try
-    ConfigGenerator.GenerateVHostConfig;
-  finally
-    ConfigGenerator.Free;
-  end;
-  if Entry.EnableSsl then
-  begin
-    ManagedSslDir := BuildManagedSslDir(ServerName);
-    DeleteManagedSslFileIfOwned(Entry.SslCertFile, ManagedSslDir);
-    DeleteManagedSslFileIfOwned(Entry.SslKeyFile, ManagedSslDir);
-    if TDirectory.Exists(ManagedSslDir) and not TDirectory.IsEmpty(ManagedSslDir) then
-      ;
-    if TDirectory.Exists(ManagedSslDir) and TDirectory.IsEmpty(ManagedSslDir) then
-      TDirectory.Delete(ManagedSslDir);
-  end;
-  Result.Message := 'VHost removed: ' + ServerName;
-  Result.Success := True;
+  Result.Success := Outcome.Success;
+  Result.Message := Outcome.Message;
 end;
 
 function TVHostManager.GenerateSslCertificate: TRuntimeActionResult;
@@ -435,18 +379,70 @@ var
   MkcertInstallOutput: string;
   MkcertError: string;
   OpenSslError: string;
+  CertExisted: Boolean;
+  KeyExisted: Boolean;
+  CertPrior: TBytes;
+  KeyPrior: TBytes;
+  PreserveError: string;
+
+  function SameBytes(const A, B: TBytes): Boolean;
+  begin
+    Result := (Length(A) = Length(B)) and
+      ((Length(A) = 0) or CompareMem(@A[0], @B[0], Length(A)));
+  end;
+
   procedure RemovePartialFiles;
   begin
-    if FileExists(CertFile) then
-      TFile.Delete(CertFile);
-    if FileExists(KeyFile) then
-      TFile.Delete(KeyFile);
+    try
+      if CertExisted then
+      begin
+        if (not FileExists(CertFile)) or not SameBytes(TFile.ReadAllBytes(CertFile), CertPrior) then
+          AtomicWriteBytesFile(CertFile, CertPrior, '');
+      end
+      else if FileExists(CertFile) then
+        TFile.Delete(CertFile);
+    except
+      on E: Exception do
+        if PreserveError = '' then
+          PreserveError := 'previous certificate file could not be restored: ' + E.Message;
+    end;
+    try
+      if KeyExisted then
+      begin
+        if (not FileExists(KeyFile)) or not SameBytes(TFile.ReadAllBytes(KeyFile), KeyPrior) then
+          AtomicWriteBytesFile(KeyFile, KeyPrior, '');
+      end
+      else if FileExists(KeyFile) then
+        TFile.Delete(KeyFile);
+    except
+      on E: Exception do
+        if PreserveError = '' then
+          PreserveError := 'previous key file could not be restored: ' + E.Message;
+    end;
   end;
+
+  procedure AppendPreserveError;
+  begin
+    if PreserveError <> '' then
+      Result.Message := Result.Message + sLineBreak + PreserveError;
+  end;
+
 begin
   Result.Success := False;
   Result.Message := '';
   MkcertError := '';
   OpenSslError := '';
+  PreserveError := '';
+  CertExisted := FileExists(CertFile);
+  if CertExisted then
+    CertPrior := TFile.ReadAllBytes(CertFile)
+  else
+    CertPrior := nil;
+  KeyExisted := FileExists(KeyFile);
+  if KeyExisted then
+    KeyPrior := TFile.ReadAllBytes(KeyFile)
+  else
+    KeyPrior := nil;
   CertDir := TPath.GetDirectoryName(CertFile);
   if CertDir <> '' then
     EnsureDirectory(CertDir);
@@ -487,6 +483,7 @@ begin
         'OpenSSL executable not found.'
     else
       Result.Message := 'OpenSSL executable not found.';
+    AppendPreserveError;
     Exit;
   end;
 
@@ -515,6 +512,7 @@ begin
         OpenSslError
     else
       Result.Message := OpenSslError;
+    AppendPreserveError;
   end;
 end;
 

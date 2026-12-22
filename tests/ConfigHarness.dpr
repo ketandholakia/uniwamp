@@ -10,6 +10,7 @@ uses
   System.SysUtils,
   System.JSON,
   Core.UniWamp.Config,
+  Core.UniWamp.ConfigGenerator,
   Core.UniWamp.BackupTypes,
   Core.UniWamp.Interfaces,
   Core.UniWamp.Types,
@@ -1252,11 +1253,157 @@ begin
   AssertTrue(RunOrder(False), 'T6: migration must be independent of vhost order (genuine first)');
 end;
 
+function PortabilityBuildPaths(const Root, RepoRoot: string): TAppPaths;
+begin
+  Result := Default(TAppPaths);
+  Result.AppRoot := Root;
+  Result.BinDir := TPath.Combine(Root, 'bin');
+  Result.ConfigDir := TPath.Combine(Root, 'config');
+  Result.GeneratedConfigDir := TPath.Combine(Result.ConfigDir, 'generated');
+  Result.TemplatesDir := TPath.Combine(RepoRoot, 'templates');
+  Result.ApacheTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd.conf.tpl');
+  Result.ApacheSslTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd-ssl.conf.tpl');
+  Result.ApacheVHostsTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd-vhosts.conf.tpl');
+  Result.VHostIndexTemplateFile := TPath.Combine(Result.TemplatesDir, 'vhost-index.html.tpl');
+  Result.MariaDbTemplateFile := TPath.Combine(Result.TemplatesDir, 'mariadb.ini.tpl');
+  Result.PhpTemplateFile := TPath.Combine(Result.TemplatesDir, 'php.ini.tpl');
+  Result.RuntimeDir := TPath.Combine(Root, 'runtime');
+  Result.ToolsDir := TPath.Combine(Result.RuntimeDir, 'tools');
+  Result.ComposerDir := TPath.Combine(Result.ToolsDir, 'composer');
+  Result.GitDir := TPath.Combine(Result.ToolsDir, 'git');
+  Result.ApacheDir := TPath.Combine(Result.RuntimeDir, 'apache');
+  Result.ApacheBinDir := TPath.Combine(Result.ApacheDir, 'bin');
+  Result.ApacheConfDir := TPath.Combine(Result.ApacheDir, 'conf');
+  Result.MariaDbDir := TPath.Combine(Result.RuntimeDir, 'mariadb');
+  Result.MariaDbBinDir := TPath.Combine(Result.MariaDbDir, 'bin');
+  Result.PhpDir := TPath.Combine(Result.RuntimeDir, 'php');
+  Result.NodeDir := TPath.Combine(Result.RuntimeDir, 'nodejs');
+  Result.HomeDir := TPath.Combine(Root, 'home');
+  Result.AdminerDir := TPath.Combine(Result.HomeDir, 'adminer');
+  Result.DashboardDir := TPath.Combine(Result.HomeDir, 'dashboard');
+  Result.LogsDir := TPath.Combine(Root, 'logs');
+  Result.TmpDir := TPath.Combine(Root, 'tmp');
+  Result.WwwDir := TPath.Combine(Root, 'www');
+  Result.VHostsDir := Result.WwwDir;
+  Result.SslDir := TPath.Combine(Root, 'ssl');
+  Result.StateFile := TPath.Combine(Result.ConfigDir, 'state.json');
+  Result.AppConfigFile := TPath.Combine(Result.ConfigDir, 'uniwamp.json');
+  Result.MariaDbIniFile := TPath.Combine(Result.GeneratedConfigDir, 'mariadb.ini');
+  Result.ActivePhpIniFile := TPath.Combine(Result.GeneratedConfigDir, 'php.ini');
+  Result.EnvBatFile := TPath.Combine(Result.GeneratedConfigDir, 'env.bat');
+  Result.ApacheHttpdConfFile := TPath.Combine(Result.GeneratedConfigDir, 'httpd.conf');
+  Result.ApacheSslConfFile := TPath.Combine(Result.GeneratedConfigDir, 'httpd-ssl.conf');
+  Result.ApacheVHostsConfFile := TPath.Combine(Result.GeneratedConfigDir, 'httpd-vhosts.conf');
+end;
+
+procedure PortabilityEnsureDirs(const Paths: TAppPaths);
+const
+  DirCount = 9;
+var
+  Dirs: array[0..DirCount - 1] of string;
+  Dir: string;
+begin
+  Dirs[0] := Paths.ConfigDir;
+  Dirs[1] := Paths.GeneratedConfigDir;
+  Dirs[2] := Paths.ApacheConfDir;
+  Dirs[3] := Paths.AdminerDir;
+  Dirs[4] := Paths.DashboardDir;
+  Dirs[5] := Paths.LogsDir;
+  Dirs[6] := Paths.TmpDir;
+  Dirs[7] := Paths.WwwDir;
+  Dirs[8] := Paths.SslDir;
+  for Dir in Dirs do
+    EnsureDirectory(Dir);
+end;
+
+function PortabilityPhpApacheModuleName(const SelectedPhpVersion: string): string;
+begin
+  if SelectedPhpVersion.StartsWith('php7', True) then
+    Result := 'php7apache2_4.dll'
+  else
+    Result := 'php8apache2_4.dll';
+end;
+
+procedure PortabilityGenerate(const FixtureRoot, RepoRoot, PhpVersion, Mode: string);
+var
+  Paths: TAppPaths;
+  Config: TUniWampConfig;
+  Generator: TConfigurationGenerator;
+  NormalizedMode, SelectedPhpDir, NodeDir, ApacheModuleDir, PhpModule: string;
+  TemplateFiles: array[0..3] of string;
+  TemplateFile: string;
+begin
+  NormalizedMode := LowerCase(Trim(Mode));
+  if (NormalizedMode <> 'full') and (NormalizedMode <> 'php') then
+    raise Exception.Create('Unknown portability generation mode: ' + Mode);
+  if not TDirectory.Exists(FixtureRoot) then
+    raise Exception.Create('Fixture root does not exist: ' + FixtureRoot);
+
+  Paths := PortabilityBuildPaths(FixtureRoot, RepoRoot);
+  TemplateFiles[0] := Paths.ApacheTemplateFile;
+  TemplateFiles[1] := Paths.ApacheVHostsTemplateFile;
+  TemplateFiles[2] := Paths.MariaDbTemplateFile;
+  TemplateFiles[3] := Paths.PhpTemplateFile;
+  for TemplateFile in TemplateFiles do
+    if not FileExists(TemplateFile) then
+      raise Exception.Create('Template file not found: ' + TemplateFile);
+
+  PortabilityEnsureDirs(Paths);
+  SelectedPhpDir := TPath.Combine(Paths.PhpDir, PhpVersion);
+  EnsureDirectory(TPath.Combine(SelectedPhpDir, 'ext'));
+  EnsureDirectory(Paths.ApacheBinDir);
+  EnsureDirectory(Paths.MariaDbBinDir);
+  EnsureDirectory(Paths.NodeDir);
+  EnsureDirectory(TPath.Combine(Paths.NodeDir, 'node18'));
+  NodeDir := TPath.Combine(Paths.NodeDir, 'node18');
+
+  Config := TUniWampConfig.Create;
+  Generator := nil;
+  try
+    Config.SetDefaults(Paths);
+    Config.SelectedPhpVersion := PhpVersion;
+    Config.SelectedNodeVersion := 'node18';
+    Config.DocumentRoot := Paths.WwwDir;
+    Config.PhpProfile := 'development';
+    Config.ReplacePhpExtensions(['php_mysqli.dll', 'php_pdo_mysql.dll']);
+    Generator := TConfigurationGenerator.Create(Paths, Config);
+    if NormalizedMode = 'full' then
+    begin
+      ApacheModuleDir := TPath.Combine(TPath.Combine(TPath.Combine(RepoRoot, 'runtime'), 'apache'), 'modules');
+      PhpModule := TPath.Combine(SelectedPhpDir, PortabilityPhpApacheModuleName(PhpVersion));
+      if FileExists(TPath.Combine(RepoRoot, 'runtime\php\' + PhpVersion + '\' + PortabilityPhpApacheModuleName(PhpVersion))) then
+        PhpModule := TPath.Combine(RepoRoot, 'runtime\php\' + PhpVersion + '\' + PortabilityPhpApacheModuleName(PhpVersion));
+      Generator.GenerateApacheConfig(ApacheModuleDir, PhpModule);
+      Generator.GenerateMariaDbConfig;
+      Generator.GenerateVHostConfig;
+      Generator.GenerateEnvBat(Paths.WwwDir, SelectedPhpDir, NodeDir);
+    end;
+    Generator.GeneratePhpConfig(SelectedPhpDir);
+  finally
+    Generator.Free;
+    Config.Free;
+  end;
+  Writeln('Portability configs generated: mode=' + NormalizedMode + ' php=' + PhpVersion + ' root=' + FixtureRoot);
+end;
+
 var
   RealTempDir, SentinelPath, FixtureRoot, SentinelToken, SentinelText: string;
   SentinelBefore, SentinelAfter: TBytes;
   CleanupFailure: string;
 begin
+  if (ParamCount >= 5) and SameText(ParamStr(1), '--generate-portability') then
+  begin
+    try
+      PortabilityGenerate(ParamStr(2), ParamStr(3), ParamStr(4), ParamStr(5));
+      Halt(0);
+    except
+      on E: Exception do
+      begin
+        Writeln('Portability generation failed: ' + E.ClassName + ': ' + E.Message);
+        Halt(1);
+      end;
+    end;
+  end;
   HarnessIsolation := nil;
   CleanupFailure := '';
   SentinelToken := TGuid.NewGuid.ToString;

@@ -25,7 +25,8 @@ implementation
 uses
   System.Classes,
   System.IOUtils,
-  Core.UniWamp.AtomicFile;
+  Core.UniWamp.AtomicFile,
+  Core.UniWamp.PortableFiles;
 
 class function TTemplateRenderer.RenderTemplate(const TemplateText: string;
   const Values: TDictionary<string, string>): string;
@@ -42,8 +43,8 @@ class procedure TTemplateRenderer.RenderToFile(const TemplateFile, OutputFile: s
 var
   TemplateText: string;
 begin
-  TemplateText := TFile.ReadAllText(TemplateFile, TEncoding.UTF8);
-  AtomicWriteTextFile(OutputFile, RenderTemplate(TemplateText, Values), TEncoding.UTF8);
+  TemplateText := StripUtf8Bom(TFile.ReadAllText(TemplateFile, TEncoding.UTF8));
+  AtomicWriteUtf8NoBomFile(OutputFile, RenderTemplate(TemplateText, Values));
 end;
 
 class function TTemplateRenderer.DefaultApacheTemplate: string;
@@ -100,8 +101,10 @@ var
   PhpTemplateText: string;
   ApacheTemplateText: string;
 begin
+  // Default templates are UTF-8 without a BOM. Legacy templates that still carry
+  // a UTF-8 BOM are stripped by RenderToFile before rendering.
   if not FileExists(Paths.ApacheTemplateFile) then
-    AtomicWriteTextFile(Paths.ApacheTemplateFile, DefaultApacheTemplate, TEncoding.UTF8);
+    AtomicWriteUtf8NoBomFile(Paths.ApacheTemplateFile, DefaultApacheTemplate);
 
   // Migrate any existing template - including ones from before this fix - that is
   // missing the module-line marker or is still bound to every network interface.
@@ -110,37 +113,36 @@ begin
     ApacheTemplateText := TFile.ReadAllText(Paths.ApacheTemplateFile, TEncoding.UTF8);
     if (Pos('{{APACHE_MODULE_LINES}}', ApacheTemplateText) = 0) or
        (Pos('Listen 127.0.0.1:{{HTTP_PORT}}', ApacheTemplateText) = 0) then
-      AtomicWriteTextFile(Paths.ApacheTemplateFile, DefaultApacheTemplate, TEncoding.UTF8);
+      AtomicWriteUtf8NoBomFile(Paths.ApacheTemplateFile, DefaultApacheTemplate);
   end;
 
   if not FileExists(Paths.ApacheSslTemplateFile) then
-    AtomicWriteTextFile(Paths.ApacheSslTemplateFile, DefaultApacheSslTemplate, TEncoding.UTF8)
+    AtomicWriteUtf8NoBomFile(Paths.ApacheSslTemplateFile, DefaultApacheSslTemplate)
   else if Pos('Listen 127.0.0.1:{{HTTPS_PORT}}',
     TFile.ReadAllText(Paths.ApacheSslTemplateFile, TEncoding.UTF8)) = 0 then
-    AtomicWriteTextFile(Paths.ApacheSslTemplateFile, DefaultApacheSslTemplate, TEncoding.UTF8);
+    AtomicWriteUtf8NoBomFile(Paths.ApacheSslTemplateFile, DefaultApacheSslTemplate);
 
   if not FileExists(Paths.ApacheVHostsTemplateFile) then
-    AtomicWriteTextFile(Paths.ApacheVHostsTemplateFile,
+    AtomicWriteUtf8NoBomFile(Paths.ApacheVHostsTemplateFile,
       '# Managed by UniWamp' + sLineBreak +
-      '{{VHOSTS}}', TEncoding.UTF8);
+      '{{VHOSTS}}');
 
   if not FileExists(Paths.VHostIndexTemplateFile) then
-    AtomicWriteTextFile(Paths.VHostIndexTemplateFile,
+    AtomicWriteUtf8NoBomFile(Paths.VHostIndexTemplateFile,
       '<!doctype html>' + sLineBreak +
       '<html><head><meta charset="utf-8"><title>{{ServerName}}</title></head>' + sLineBreak +
-      '<body><h1>{{ServerName}} is ready</h1><p>Document root: {{DocumentRoot}}</p><p>Created: {{Timestamp}}</p></body></html>',
-      TEncoding.UTF8);
+      '<body><h1>{{ServerName}} is ready</h1><p>Document root: {{DocumentRoot}}</p><p>Created: {{Timestamp}}</p></body></html>');
 
   if not FileExists(Paths.MariaDbTemplateFile) then
-    AtomicWriteTextFile(Paths.MariaDbTemplateFile,
+    AtomicWriteUtf8NoBomFile(Paths.MariaDbTemplateFile,
       '[mysqld]' + sLineBreak +
       'port={{DB_PORT}}' + sLineBreak +
       'basedir={{MARIADB_DIR}}' + sLineBreak +
       'datadir={{MARIADB_DATA_DIR}}' + sLineBreak +
-      'socket={{TMP_DIR}}/mariadb.sock' + sLineBreak +
-      'pid-file={{LOGS_DIR}}/mariadb.pid' + sLineBreak +
-      'log-error={{LOGS_DIR}}/mariadb-error.log' + sLineBreak +
-      'tmpdir={{TMP_DIR}}', TEncoding.UTF8);
+      'socket={{MARIADB_SOCKET_FILE}}' + sLineBreak +
+      'pid-file={{MARIADB_PID_FILE}}' + sLineBreak +
+      'log-error={{MARIADB_LOG_ERROR_FILE}}' + sLineBreak +
+      'tmpdir={{TMP_DIR}}');
 
   if FileExists(Paths.PhpTemplateFile) then
     PhpTemplateText := TFile.ReadAllText(Paths.PhpTemplateFile, TEncoding.UTF8)
@@ -150,7 +152,7 @@ begin
   if (PhpTemplateText = '') or
      (Pos('{{PHP_EXTENSION_LINES}}', PhpTemplateText) = 0) or
      (Pos('{{ERROR_REPORTING}}', PhpTemplateText) = 0) then
-    AtomicWriteTextFile(Paths.PhpTemplateFile,
+    AtomicWriteUtf8NoBomFile(Paths.PhpTemplateFile,
       '[PHP]' + sLineBreak +
       'display_errors={{DISPLAY_ERRORS}}' + sLineBreak +
       'error_reporting={{ERROR_REPORTING}}' + sLineBreak +
@@ -166,7 +168,7 @@ begin
       '{{PHP_EXTENSION_LINES}}' + sLineBreak +
       'upload_tmp_dir="{{TMP_DIR}}"' + sLineBreak +
       'sys_temp_dir="{{TMP_DIR}}"' + sLineBreak +
-      'error_log="{{LOGS_DIR}}\php-error.log"', TEncoding.UTF8);
+      'error_log="{{LOGS_DIR}}\php-error.log"');
 end;
 
 end.

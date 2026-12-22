@@ -91,6 +91,23 @@ scripts from `tests\` and `installer\`.
 - Always rerun `tests\run-all.ps1` after an upgrade to confirm the stack still
   starts, stops, and reports state correctly.
 
+## Paths and Unicode
+
+UniWamp is portable, so the install root can contain spaces, Unicode characters
+(Gujarati, Hindi, accented Latin) and special characters such as parentheses or `&`.
+Generated Apache, PHP and MariaDB configuration files are UTF-8 without a BOM; the
+generated `env.bat` sets `chcp 65001` in its child console and quotes path variables.
+
+- Windows-invalid characters (`" < > | ? *`, control characters) and paths ending in
+  a space or period are rejected with an actionable error before generation.
+- The Windows hosts file is edited only inside the UniWamp managed block; BOM, line
+  endings, comments and unrelated entries are preserved. UTF-16 hosts files are rejected.
+- Known limitation: the bundled Windows PHP CLI converts `PHPRC` and absolute `-c`
+  paths through the ANSI code page. UniWamp therefore loads the generated `php.ini` with
+  a relative `-c` path for non-ASCII roots and reports an actionable error when no
+  ASCII-safe relative path exists. See `docs/beta-review/BR07-encoding-contract.md`.
+- The bundled dashboard is compatible with the supported PHP runtimes, including PHP 7.4.
+
 ## Optional package-specific setup
 
 - Place Adminer at `home\adminer\index.php`.

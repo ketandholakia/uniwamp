@@ -72,6 +72,9 @@ type
     function RestartMariaDb: TRuntimeActionResult;
     function AddVHost(const ServerName, DocumentRoot, ServerAliases: string; EnableSsl: Boolean): TRuntimeActionResult;
     function DeleteVHost(const ServerName: string): TRuntimeActionResult;
+    function VHostApacheIsRunning: Boolean;
+    function VHostApacheRestart(out ErrorMessage: string): Boolean;
+    function VHostApacheStart(out ErrorMessage: string): Boolean;
     function GenerateSslCertificate: TRuntimeActionResult;
     function GenerateEnvBat(const WorkingDir: string): Boolean;
     function ComputeFileSha256Hex(const FileName: string): string;
@@ -985,11 +988,37 @@ begin
   end;
 end;
 
+function TUniWampRuntime.VHostApacheIsRunning: Boolean;
+begin
+  Result := FApacheManager.IsRunning;
+end;
+
+function TUniWampRuntime.VHostApacheRestart(out ErrorMessage: string): Boolean;
+var
+  ResultInfo: TRuntimeActionResult;
+begin
+  ResultInfo := RestartApache;
+  ErrorMessage := ResultInfo.Message;
+  Result := ResultInfo.Success;
+end;
+
+function TUniWampRuntime.VHostApacheStart(out ErrorMessage: string): Boolean;
+var
+  ResultInfo: TRuntimeActionResult;
+begin
+  ResultInfo := StartApache;
+  ErrorMessage := ResultInfo.Message;
+  Result := ResultInfo.Success;
+end;
+
 function TUniWampRuntime.AddVHost(const ServerName, DocumentRoot, ServerAliases: string;
   EnableSsl: Boolean): TRuntimeActionResult;
 begin
   with TVHostManager.Create(FPaths, FConfig, FHostsFilePathOverride) do
   try
+    ApacheIsRunning := VHostApacheIsRunning;
+    ApacheRestart := VHostApacheRestart;
+    ApacheStart := VHostApacheStart;
     Result := AddVHost(ServerName, DocumentRoot, ServerAliases, EnableSsl);
   finally
     Free;
@@ -1000,6 +1029,9 @@ function TUniWampRuntime.DeleteVHost(const ServerName: string): TRuntimeActionRe
 begin
   with TVHostManager.Create(FPaths, FConfig, FHostsFilePathOverride) do
   try
+    ApacheIsRunning := VHostApacheIsRunning;
+    ApacheRestart := VHostApacheRestart;
+    ApacheStart := VHostApacheStart;
     Result := DeleteVHost(ServerName);
   finally
     Free;

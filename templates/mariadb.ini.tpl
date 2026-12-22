@@ -2,9 +2,9 @@
 port={{DB_PORT}}
 basedir={{MARIADB_DIR}}
 datadir={{MARIADB_DATA_DIR}}
-socket={{TMP_DIR}}/mariadb.sock
-pid-file={{LOGS_DIR}}/mariadb.pid
-log-error={{LOGS_DIR}}/mariadb-error.log
+socket={{MARIADB_SOCKET_FILE}}
+pid-file={{MARIADB_PID_FILE}}
+log-error={{MARIADB_LOG_ERROR_FILE}}
 tmpdir={{TMP_DIR}}
 bind-address=127.0.0.1
 character-set-server=utf8mb4

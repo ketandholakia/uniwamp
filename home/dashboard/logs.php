@@ -5,7 +5,19 @@ $root = dirname(__DIR__, 2);
 require __DIR__ . '/shared.php';
 
 $state = dashboardLoadState($root);
+$rootOverride = getenv('UNIWAMP_DASHBOARD_ROOT');
+if (is_string($rootOverride) && $rootOverride !== '') {
+    $root = $rootOverride;
+}
 dashboardHandleRequest($state);
+$logSource = (string) ($_GET['source'] ?? 'activity');
+if (!dashboardIsPermittedLogSource($logSource)) {
+    http_response_code(400);
+    header('Content-Type: text/plain; charset=UTF-8', true);
+    echo 'Unsupported log source. Allowed sources: activity.';
+    exit;
+}
+$state['activityLines'] = dashboardReadPermittedLog($root, $logSource, DASHBOARD_LOG_MAX_LINES);
 
 dashboardRenderLayout($state, 'logs', 'Logs', static function (array $state): void {
     ?>

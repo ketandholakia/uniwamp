@@ -14,6 +14,18 @@ type
   end;
 
   [TestFixture]
+  TBR07DPhpConfigArgumentTests = class
+  public
+    [Test] procedure BR07D_T01_AbsoluteAsciiIniPathUnchanged;
+    [Test] procedure BR07D_T02_UnicodeRootUsesRelativeIniFromAppRoot;
+    [Test] procedure BR07D_T03_UnicodeRootUsesRelativeIniFromProjectDirectory;
+    [Test] procedure BR07D_T04_UnicodeRootUsesRelativeExtensionDirectory;
+    [Test] procedure BR07D_T05_NonAsciiRelativeIniPathRejected;
+    [Test] procedure BR07D_T06_DifferentDriveRelativePathRejected;
+    [Test] procedure BR07D_T07_RelativePathComparesCommonPrefixCaseInsensitively;
+  end;
+
+  [TestFixture]
   TBR06CredentialTests = class
   private
     function FindCatalogFile: string;
@@ -798,8 +810,83 @@ begin
   end;
 end;
 
+function UnicodeRootPath: string;
+begin
+  Result := 'C:\' + Chr($0A97) + Chr($0AC1) + Chr($0A9C) + Chr($0AB0) + Chr($0ABE) + Chr($0AA4) +
+    Chr($0020) + Chr($0AAA) + Chr($0ACD) + Chr($0AB0) + Chr($0ACB) + Chr($0A9C) + Chr($0AC7) +
+    Chr($0A95) + Chr($0ACD) + Chr($0A9F);
+end;
+
+procedure TBR07DPhpConfigArgumentTests.BR07D_T01_AbsoluteAsciiIniPathUnchanged;
+var
+  Argument: string;
+begin
+  Assert.IsTrue(TScriptEngine.BuildPhpConfigArgument('C:\UniWamp\config\generated\php.ini', '',
+    'C:\UniWamp\www\app', Argument));
+  Assert.AreEqual('-c "C:\UniWamp\config\generated\php.ini"', Argument);
+end;
+
+procedure TBR07DPhpConfigArgumentTests.BR07D_T02_UnicodeRootUsesRelativeIniFromAppRoot;
+var
+  Root: string;
+  Argument: string;
+begin
+  Root := UnicodeRootPath + '\uniwamp';
+  Assert.IsTrue(TScriptEngine.BuildPhpConfigArgument(Root + '\config\generated\php.ini', '',
+    Root, Argument));
+  Assert.AreEqual('-c "config\generated\php.ini"', Argument);
+end;
+
+procedure TBR07DPhpConfigArgumentTests.BR07D_T03_UnicodeRootUsesRelativeIniFromProjectDirectory;
+var
+  Root: string;
+  Argument: string;
+begin
+  Root := UnicodeRootPath + '\uniwamp';
+  Assert.IsTrue(TScriptEngine.BuildPhpConfigArgument(Root + '\config\generated\php.ini', '',
+    Root + '\www\demo', Argument));
+  Assert.AreEqual('-c "..\..\config\generated\php.ini"', Argument);
+end;
+
+procedure TBR07DPhpConfigArgumentTests.BR07D_T04_UnicodeRootUsesRelativeExtensionDirectory;
+var
+  Root: string;
+  Argument: string;
+begin
+  Root := UnicodeRootPath + '\uniwamp';
+  Assert.IsTrue(TScriptEngine.BuildPhpConfigArgument('', Root + '\runtime\php\php82\ext',
+    Root, Argument));
+  Assert.AreEqual('-d extension_dir="runtime\php\php82\ext" -d extension=php_openssl.dll', Argument);
+end;
+
+procedure TBR07DPhpConfigArgumentTests.BR07D_T05_NonAsciiRelativeIniPathRejected;
+var
+  Argument: string;
+begin
+  Assert.IsFalse(TScriptEngine.BuildPhpConfigArgument(
+    'C:\UniWamp\config\' + Chr($0A97) + Chr($0AC1) + Chr($0A9C) + Chr($0AB0) + Chr($0ABE) +
+    Chr($0AA4) + '\php.ini', '', 'C:\UniWamp\www\app', Argument));
+  Assert.AreEqual('', Argument);
+end;
+
+procedure TBR07DPhpConfigArgumentTests.BR07D_T06_DifferentDriveRelativePathRejected;
+var
+  Argument: string;
+begin
+  Assert.IsFalse(TScriptEngine.BuildPhpConfigArgument(UnicodeRootPath + '\uniwamp\config\generated\php.ini',
+    '', 'D:\work\app', Argument));
+  Assert.AreEqual('', Argument);
+end;
+
+procedure TBR07DPhpConfigArgumentTests.BR07D_T07_RelativePathComparesCommonPrefixCaseInsensitively;
+begin
+  Assert.AreEqual('..\..\config\generated\php.ini',
+    TScriptEngine.RelativePathBetween('c:\uniwamp\www\app', 'C:\uniwamp\config\generated\php.ini'));
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TScriptEngineTests);
+  TDUnitX.RegisterTestFixture(TBR07DPhpConfigArgumentTests);
   TDUnitX.RegisterTestFixture(TBR06CredentialTests);
   TDUnitX.RegisterTestFixture(TBR06StructuredArgumentTests);
   TDUnitX.RegisterTestFixture(TBR06RedactionTests);

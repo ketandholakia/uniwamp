@@ -62,4 +62,9 @@ UniWamp uses these defaults unless you change them in `config\uniwamp.json`:
 - Runtime folders are expected to be portable binaries, not system-wide installs.
 - The beta is not validated on Windows 7, Windows 8, or Windows 8.1.
 - The beta does not target ARM64 installs.
+- Install roots may contain spaces, Unicode and characters such as parentheses or `&`;
+  Windows-invalid path characters are rejected. The bundled PHP CLI converts `PHPRC` and
+  absolute `-c` paths through the ANSI code page, so UniWamp uses a relative `-c` path for
+  non-ASCII roots (see `docs/installation.md` and `docs/beta-review/BR07-encoding-contract.md`).
+- The bundled dashboard is compatible with the supported PHP runtimes, including PHP 7.4.
 
