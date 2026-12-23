@@ -326,7 +326,7 @@ See `BR08-D.md`, `BR08-D-release-automation.md`, `BR08-D-ci-safety.md`,
 
 ## BR08-E — Installer compilation, payload comparison (NQ-57) and upgrade/downgrade safeguards
 
-Status date: 2026-12-23. Base HEAD: `a75e8f51ddd2ca923cb3bc1d85097cdcd9044e87` (BR08-D checkpoint parent). BR08-E changes are uncommitted for operator review.
+Status date: 2026-12-23. Base HEAD: `a75e8f51ddd2ca923cb3bc1d85097cdcd9044e87` (BR08-D checkpoint parent). BR08-E checkpoint commit: 35e24470b6b475933ca98fca525f9586f76f272c (parent a75e8f51ddd2ca923cb3bc1d85097cdcd9044e87, 12 files); SHA-record follow-up commit documented below. Not pushed or tagged.
 
 Verdict: **BR08-E SOURCE COMPLETE — COMPILED PAYLOAD QUALIFIED (PRODUCTION RELEASE BLOCKED ON BR08/23)**
 

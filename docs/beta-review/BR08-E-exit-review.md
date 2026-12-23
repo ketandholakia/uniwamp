@@ -106,4 +106,17 @@ DUnitX 361/361 retained.
     with 465f7d5/a75e8f5 — the E-phase register/NQ updates are new
     modifications.
 - `installer/distribution-manifest.json` byte-identical; `git diff --check`
-  exit 0; nothing committed, pushed, or tagged.
+  exit 0.
+- Checkpoint commit `35e24470b6b475933ca98fca525f9586f76f272c` (parent
+  `a75e8f51ddd2ca923cb3bc1d85097cdcd9044e87`, 12 files changed, 1595
+  insertions, 9 deletions; `git diff --cached --check` exit 0 before commit),
+  recorded in `register.md` by follow-up commit
+  `docs(br08-e): record local checkpoint SHA`. Not pushed, not tagged.
+- Operator spot-checks before commit: (1) comparator matching tightened to
+  exact anchored paths (suffix fallback removed) with negative test T15
+  proving a same-named file compiled into the wrong directory fails exit 1;
+  (2) pre-release ordering contract documented explicitly in
+  `BR08-E-upgrade-safeguards.md` (deterministic case-insensitive lexical
+  comparison, stable > prerelease; the `0.2.0-rc.1` vs `0.2.0-beta` example
+  blocks as a downgrade in the installed-rc.1 direction and upgrades in the
+  installed-beta direction).
