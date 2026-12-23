@@ -464,3 +464,26 @@ only; none of the items below was executed on this host.
   alignment (`0.2.0-beta`) as the separate BR08-C deliverable.
   - Reason for deferral: compilation is unavailable; manifest regeneration is out of BR08-B
     scope.
+
+## BR08-C — Manifest pipeline native qualification (NQ-56..NQ-58)
+
+- **NQ-56 — Reparse-point containment across all reparse variants.** Directory
+  junctions inside mapped payload sources were created and rejected natively on
+  this host during BR08-C3 (`verify-br08-integrity-chain.ps1` T15/T16: rejection
+  error, subtree never enumerated). Remaining: admin-gated symbolic links,
+  symlinked files, and reparse parents above mapped roots on real deployment
+  volumes.
+  - Reason for deferral: privileged symlink creation and deployment-volume
+    layouts were not exercised.
+- **NQ-57 — Compiled installer payload comparison.** Extract the compiled
+  installer payload (BR08-E) and reconcile it against the staged payload manifest
+  entries, exclusions and `{tmp}`-stage records; any drift invalidates the
+  distribution record for that profile.
+  - Reason for deferral: no Inno Setup compilation exists yet.
+- **NQ-58 — Production release generation with completed approvals.** Execute the
+  full Release-mode chain (build inventory → payload manifest → compiled artifact
+  → distribution record → VerifyChain) against the authoritative repository once
+  BR08/23 approvals and redistribution evidence are recorded; confirm exit 0 and
+  `releaseEligible: true` on a real profile.
+  - Reason for deferral: all 23 active dependency approvals remain PENDING
+    (BR08/23 OPEN); actual release generation stays disabled.

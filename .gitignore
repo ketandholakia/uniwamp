@@ -101,3 +101,9 @@ Desktop.ini
 !/runtime/certs/
 !/runtime/certs/cacert.pem
 *.env
+
+# ============================================================
+# BR08-C2/C3 generated manifest staging diagnostics
+# (authoritative schemas and dependency inventory stay tracked)
+# ============================================================
+installer/integrity/staging/

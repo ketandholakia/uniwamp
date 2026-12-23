@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://uniwamp.local/schemas/distribution-manifest-1.0.json",
+  "title": "UniWamp Final Distribution Artifact Manifest",
+  "description": "Versioned manifest binding one final distribution installer artifact to the exact upstream dependency inventory, build artifact inventory and payload manifest content via SHA-256 bindings. This staged record is distinct from the legacy tracked installer/distribution-manifest.json (schemaVersion 1), which remains byte-frozen during BR08-C2. Signing status is recorded; no signing is authorized. Deterministic output: stable ordering, no timestamps.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "manifestKind",
+    "product",
+    "installerProfile",
+    "architecture",
+    "generationMode",
+    "releaseEligible",
+    "testOnly",
+    "upstreamBindings",
+    "finalArtifact"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0" },
+    "manifestKind": { "type": "string", "const": "distribution" },
+    "product": { "$ref": "#/definitions/productIdentity" },
+    "installerProfile": { "$ref": "#/definitions/profileName" },
+    "architecture": { "type": "string", "enum": ["x64"] },
+    "generationMode": { "$ref": "#/definitions/generationMode" },
+    "releaseEligible": { "type": "boolean" },
+    "testOnly": { "type": "boolean" },
+    "upstreamBindings": { "type": "array", "items": { "$ref": "#/definitions/upstreamBinding" } },
+    "finalArtifact": { "$ref": "#/definitions/finalArtifact" },
+    "statistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payloadFileCount", "payloadTotalBytes"],
+      "properties": {
+        "payloadFileCount": { "type": "integer", "minimum": 0 },
+        "payloadTotalBytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "definitions": {
+    "generationMode": {
+      "type": "string",
+      "enum": ["Development", "SyntheticTest", "Release"]
+    },
+    "profileName": {
+      "type": "string",
+      "enum": ["PHP82", "PHP83", "PHP84", "PHP85", "Full"]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "normalizedRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^<>:\"|?*\\x00-\\x1f/]+(/[^<>:\"|?*\\x00-\\x1f/]+)*$"
+    },
+    "productIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "semanticVersion",
+        "displayVersion",
+        "numericVersion",
+        "candidateDesignation",
+        "sourceRevision"
+      ],
+      "properties": {
+        "name": { "type": "string", "const": "UniWamp" },
+        "semanticVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$" },
+        "displayVersion": { "type": "string", "minLength": 1 },
+        "numericVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$" },
+        "candidateDesignation": { "type": "string", "minLength": 1 },
+        "sourceRevision": { "type": "string", "minLength": 1 }
+      }
+    },
+    "upstreamBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "relativePath", "sha256"],
+      "properties": {
+        "role": { "type": "string", "enum": ["dependency-inventory", "build-artifact-inventory", "payload-manifest"] },
+        "relativePath": { "$ref": "#/definitions/normalizedRelativePath" },
+        "sha256": { "$ref": "#/definitions/sha256" }
+      }
+    },
+    "finalArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedFileName",
+        "fileName",
+        "relativePath",
+        "present",
+        "sizeBytes",
+        "sha256",
+        "signingStatus"
+      ],
+      "properties": {
+        "expectedFileName": { "type": "string", "minLength": 1 },
+        "fileName": { "type": ["string", "null"], "minLength": 1 },
+        "relativePath": { "type": ["string", "null"] },
+        "present": { "type": "boolean" },
+        "sizeBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "sha256": { "type": ["string", "null"], "$comment": "when present, must match ^[0-9a-f]{64}$" },
+        "signingStatus": { "type": "string", "enum": ["unsigned"] }
+      }
+    }
+  }
+}

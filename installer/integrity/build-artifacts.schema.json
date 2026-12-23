@@ -1,0 +1,111 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://uniwamp.local/schemas/build-artifacts-1.0.json",
+  "title": "UniWamp Build Artifact Inventory",
+  "description": "Versioned inventory of local build artifacts that feed the installer payload. BR08-C2 staged record. Development and SyntheticTest records are diagnostic and never release-eligible; Release records require release-mode generation of the whole chain. Documents are deterministic: no timestamps, stable ordering, UTF-8 without BOM.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "manifestKind",
+    "product",
+    "generationMode",
+    "releaseEligible",
+    "artifacts"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0" },
+    "manifestKind": { "type": "string", "const": "build-artifacts" },
+    "product": { "$ref": "#/definitions/productIdentity" },
+    "generationMode": { "$ref": "#/definitions/generationMode" },
+    "releaseEligible": { "type": "boolean" },
+    "testOnly": { "type": "boolean" },
+    "upstreamBindings": { "type": "array", "items": { "$ref": "#/definitions/upstreamBinding" } },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/buildArtifact" }
+    },
+    "statistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifactCount"],
+      "properties": {
+        "artifactCount": { "type": "integer", "minimum": 1 },
+        "totalBytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "definitions": {
+    "generationMode": {
+      "type": "string",
+      "enum": ["Development", "SyntheticTest", "Release"]
+    },
+    "profileName": {
+      "type": "string",
+      "enum": ["PHP82", "PHP83", "PHP84", "PHP85", "Full"]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "normalizedRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^<>:\"|?*\\x00-\\x1f/]+(/[^<>:\"|?*\\x00-\\x1f/]+)*$",
+      "description": "Forward-slash repository-relative or fixture-root-relative path. Any character except the six Windows-forbidden characters, control characters and the '/' separator. No drive letters, no UNC prefixes, no '..' segments (enforced by the generation tool)."
+    },
+    "productIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "semanticVersion",
+        "displayVersion",
+        "numericVersion",
+        "candidateDesignation",
+        "sourceRevision"
+      ],
+      "properties": {
+        "name": { "type": "string", "const": "UniWamp" },
+        "semanticVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$" },
+        "displayVersion": { "type": "string", "minLength": 1 },
+        "numericVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$" },
+        "candidateDesignation": { "type": "string", "minLength": 1 },
+        "sourceRevision": { "type": "string", "minLength": 1, "description": "Git commit SHA or the all-zero constant when git is unavailable." }
+      }
+    },
+    "upstreamBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "relativePath", "sha256"],
+      "properties": {
+        "role": { "type": "string", "enum": ["dependency-inventory", "build-artifact-inventory", "payload-manifest"] },
+        "relativePath": { "$ref": "#/definitions/normalizedRelativePath" },
+        "sha256": { "$ref": "#/definitions/sha256" }
+      }
+    },
+    "buildArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifactId",
+        "relativePath",
+        "sizeBytes",
+        "sha256",
+        "artifactRole",
+        "dependencyComponentId",
+        "version"
+      ],
+      "properties": {
+        "artifactId": { "type": "string", "minLength": 1 },
+        "relativePath": { "$ref": "#/definitions/normalizedRelativePath" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/definitions/sha256" },
+        "artifactRole": { "type": "string", "minLength": 1 },
+        "dependencyComponentId": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

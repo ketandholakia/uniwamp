@@ -246,3 +246,52 @@ Verdict: **BR08-C1 SOURCE COMPLETE — DEPENDENCY APPROVALS PENDING**
 See `BR08-C1.md`, `BR08-C1-dependency-model.md`, `BR08-C1-provenance-policy.md`,
 `BR08-C1-profile-coverage.md`, `BR08-C1-test-matrix.md`, `BR08-C1-version-evidence.md`,
 `BR08-C1-R1-exit-review.md`, `BR08-C1-exit-review.md`, `inventory/BR08-dependency-approvals.csv`.
+
+## BR08-C2 — Distribution manifest generation and payload integrity (BR08/23 status unchanged)
+
+Status date: 2026-12-23. Base HEAD: `f0a5e93c6480fddc369bedde86d4b067847e3c01`.
+BR08-C2 changes are uncommitted for operator review.
+
+Verdict: **BR08-C2 SOURCE COMPLETE — PRODUCTION RELEASE GENERATION BLOCKED AS EXPECTED**
+
+| Area | Status | Evidence |
+|---|---|---|
+| Manifest schemas and pipeline | SOURCE COMPLETE | `installer/integrity/build-artifacts.schema.json`, `payload-manifest.schema.json`, `distribution-manifest.schema.json` (draft-07, `schemaVersion` 1.0); `scripts/UniWamp.Manifest.Common.ps1`; `scripts/New-UniWampBuildInventory.ps1`, `New-UniWampPayloadManifest.ps1`, `New-UniWampDistributionManifest.ps1` (Generate + VerifyChain); Development/SyntheticTest/Release modes; deterministic ordinal ordering, UTF-8 no BOM, no timestamps |
+| BR08-C2 regression suite | VERIFIED (synthetic isolated) | `scripts/verify-br08-manifests.ps1`: 40 found/40 passed/0 failed exit 0 (T01–T40 incl. chain drift, mode rejection, payload safety classes, exit-code propagation) |
+| Existing suites on C2 tree | VERIFIED (C2 files do not affect their inputs) | BR08-C1 dependency verifier 43/43 exit 0; BR08-B installer profile verifier 30/30 exit 0; BR08-B negative controls 43/43 exit 0; DUnitX 361/361 retained (no Delphi input touched) |
+| Development observation (real repo) | STAGED DIAGNOSTIC — NON-RELEASE | build 2 artifacts; payload PHP82 3113 files / 1575 exclusions / 34 pendings exit 2; distribution staged with all three upstream bindings, `finalArtifact.present=false`; outputs untracked under `installer/integrity/staging/` |
+| Production release eligibility | BLOCKED AS EXPECTED (exit 2) | Release payload PHP82 52 pendings / Full 70 pendings / distribution PHP82 54 pendings, no record written; C1 register (34/46 per-profile) remains the authoritative approval model; BR08-C2 modified no approval state |
+| Tracked manifest preservation | VERIFIED UNCHANGED | `installer/distribution-manifest.json` SHA-256 `f0261925cd3f7091df1478d4dc9a7f931aa041005c2bdc59a7687c892e90c16d` before and after; `git status` clean on tracked manifest and dependency inventory; `git diff --check` exit 0; generators refuse protected production paths (suite T39) |
+| BR08/23 disposition | **OPEN** (unchanged) | BR08-C2 does not touch approvals; independent approval and redistribution evidence remain operator actions; release generation stays structurally blocked |
+
+Defects found and fixed during C2 (details in `BR08-C2-exit-review.md`):
+protected-path guard root-anchoring (one tracked-manifest overwrite during
+development, restored via `git restore`, SHA re-verified), Windows PowerShell
+5.1 OrderedDictionary pipeline trap, leading-separator relative paths, dotted
+property resolution, over-broad payload safety exclusions, `{tmp}` target
+stage support, default root resolution.
+
+See `BR08-C2.md`, `BR08-C2-manifest-schemas.md`, `BR08-C2-generation-pipeline.md`,
+`BR08-C2-integrity-bindings.md`, `BR08-C2-test-matrix.md`, `BR08-C2-exit-review.md`.
+
+## BR08-C3 — Manifest integrity qualification, integration and local checkpoint
+
+Status date: 2026-12-23. Base HEAD: `f0a5e93c6480fddc369bedde86d4b067847e3c01`. Combined BR08-C2/C3 checkpoint commit created locally (SHA below); not pushed or tagged.
+
+Verdict: **BR08-C2/C3 CHECKPOINT COMPLETE — PRODUCTION ELIGIBILITY BLOCKED AS EXPECTED**
+
+| Area | Status | Evidence |
+|---|---|---|
+| C2 implementation review and corrections | COMPLETE | genuine defects fixed: `@()`-on-List runtime trap (overlap guard), un-captured `Test-ManifestModeCompatibility` returns, VerifyChain build-artifact source resolution, validator required-property presence semantics, schema path patterns aligned to real payload (`!init.lua`), shipped `extras/ssl` false-positive removed, Release production anchoring (root + authoritative inventory + upstream paths; substitution exits 3) |
+| Payload exclusion policy | CALIBRATED AND PROVEN | mixed-content fixtures: MariaDB `share/*.sql` and auth plugins INCLUDED (T18/T20), Lite XL `data/colors` INCLUDED (T22), `{tmp}` redist stage preserved (T24); customer exports, credentials, `.env`, private keys, user certificates (`machine-configuration`), machine config, customer projects, recovery journals, temp files, test binaries, git metadata, staging diagnostics, retired Memcached all EXCLUDED with recorded reasons (T19/T21/T23/T25, C2 T16/T24–T27) |
+| Filesystem containment | VERIFIED (junctions native; symlinks deferred) | reserved device names, trailing dots/spaces, ADS, drive-relative/UNC/absolute/traversal rejected; root containment separator-terminated (no bare prefix); real unprivileged junctions rejected with subtree skip (T15/T16); input-output overlap guard (T23); symlink creation deferred (NQ-56) |
+| Integrity chain | VERIFIED | mandatory bindings (missing/null/empty → exit 1: T01–T03), profile/version/revision/architecture substitution detected (T04–T07), stale upstreams detected (T08–T10), structural validation + record↔payload cross-checks inside VerifyChain; independent VerifyChain on the fresh staged record: exit 0 |
+| BR08-C3 suite | VERIFIED | `scripts/verify-br08-integrity-chain.ps1`: 30 found/30 passed/0 failed exit 0 |
+| Final consolidated battery | VERIFIED | C2 40/40 exit 0; C1 43/43 exit 0; BR08-B verifier 30/30 exit 0; BR08-B controls 43/43 exit 0; `build-installer.bat validate` 30/30 exit 0; schema validation of all staged records exit 0; DUnitX 361/361 retained (no Delphi input touched); `git diff --check` exit 0; tracked manifest `f0261925cd3f7091df1478d4dc9a7f931aa041005c2bdc59a7687c892e90c16d` unchanged |
+| Production eligibility (all profiles) | BLOCKED AS EXPECTED (exit 2) | Release payload PHP82–85: 52 pendings each; Full: 70; distribution PHP82: 54; reason-level reconciliation in `BR08-C3-eligibility-accounting.md` (C1 34/46 = tech+redist; delta = expected-hash evidence + upstream mode consistency); no release record written; BR08/23 unchanged OPEN |
+| Staging safety | COMPLETE | narrow `installer/integrity/staging/` ignore rule (schemas/inventory remain tracked, verified via `git check-ignore`); freshness classifier proven (T10) |
+| Evidence classification | CORRECTED | C2 suite = 40 unique checks (5 positive, 3 determinism, 16 negative, 5 policy, 8 integrity preservation, 2 release refusal, 1 exit-code); combined C2/C3 evidence = 70 unique checks |
+| Local checkpoint | LOCAL COMMIT (NOT PUSHED) | staged content reviewed (schemas, library, 3 generators, 3 verifiers/suites, validator, `.gitignore` rule, 6 C3 docs, corrected C2 docs, register, NQ); staging diagnostics and unrelated files excluded; `git diff --cached --check` exit 0 |
+
+See `BR08-C3.md`, `BR08-C3-integrity-review.md`, `BR08-C3-payload-policy.md`,
+`BR08-C3-eligibility-accounting.md`, `BR08-C3-test-matrix.md`, `BR08-C3-exit-review.md`.

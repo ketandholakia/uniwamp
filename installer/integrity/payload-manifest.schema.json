@@ -1,0 +1,164 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://uniwamp.local/schemas/payload-manifest-1.0.json",
+  "title": "UniWamp Effective Installer Payload Manifest",
+  "description": "Versioned per-file inventory of the effective installer payload for one installer profile, derived from the authoritative dependency inventory payload mappings plus the build artifact inventory. Safety exclusions (private keys, credentials, user data, recovery artifacts, logs, temporaries, git metadata, test executables, retired components) are recorded explicitly with reasons. Deterministic output: stable property and file ordering, no timestamps.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "manifestKind",
+    "product",
+    "installerProfile",
+    "architecture",
+    "generationMode",
+    "releaseEligible",
+    "upstreamBindings",
+    "entries",
+    "excludedEntries",
+    "statistics"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0" },
+    "manifestKind": { "type": "string", "const": "payload" },
+    "product": { "$ref": "#/definitions/productIdentity" },
+    "installerProfile": { "$ref": "#/definitions/profileName" },
+    "architecture": { "type": "string", "enum": ["x64"] },
+    "generationMode": { "$ref": "#/definitions/generationMode" },
+    "releaseEligible": { "type": "boolean" },
+    "testOnly": { "type": "boolean" },
+    "upstreamBindings": { "type": "array", "items": { "$ref": "#/definitions/upstreamBinding" } },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/payloadEntry" }
+    },
+    "excludedEntries": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/excludedEntry" }
+    },
+    "statistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fileCount", "totalBytes", "excludedCount", "componentCount"],
+      "properties": {
+        "fileCount": { "type": "integer", "minimum": 0 },
+        "totalBytes": { "type": "integer", "minimum": 0 },
+        "excludedCount": { "type": "integer", "minimum": 0 },
+        "componentCount": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "definitions": {
+    "generationMode": {
+      "type": "string",
+      "enum": ["Development", "SyntheticTest", "Release"]
+    },
+    "profileName": {
+      "type": "string",
+      "enum": ["PHP82", "PHP83", "PHP84", "PHP85", "Full"]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "normalizedRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^<>:\"|?*\\x00-\\x1f/]+(/[^<>:\"|?*\\x00-\\x1f/]+)*$",
+      "description": "Forward-slash relative path. Mirrors the tool's acceptance: any character except the six Windows-forbidden characters, control characters and the '/' separator."
+    },
+    "payloadRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^<>:\"|?*\\x00-\\x1f/]+(/[^<>:\"|?*\\x00-\\x1f/]+)*$",
+      "description": "Payload-relative path: the install target path with the '{app}/' or '{tmp}/' prefix removed."
+    },
+    "installTargetPath": {
+      "type": "string",
+      "pattern": "^\\{(app|tmp)\\}/[^<>:\"|?*\\x00-\\x1f/]+(/[^<>:\"|?*\\x00-\\x1f/]+)*$",
+      "description": "'{app}/...' entries install into the application directory; '{tmp}/...' entries are installer-embedded payload extracted only to the Inno Setup temp stage (e.g. bootstrapped redistributables)."
+    },
+    "productIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "semanticVersion",
+        "displayVersion",
+        "numericVersion",
+        "candidateDesignation",
+        "sourceRevision"
+      ],
+      "properties": {
+        "name": { "type": "string", "const": "UniWamp" },
+        "semanticVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$" },
+        "displayVersion": { "type": "string", "minLength": 1 },
+        "numericVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+\\.\\d+$" },
+        "candidateDesignation": { "type": "string", "minLength": 1 },
+        "sourceRevision": { "type": "string", "minLength": 1 }
+      }
+    },
+    "upstreamBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "relativePath", "sha256"],
+      "properties": {
+        "role": { "type": "string", "enum": ["dependency-inventory", "build-artifact-inventory", "payload-manifest"] },
+        "relativePath": { "$ref": "#/definitions/normalizedRelativePath" },
+        "sha256": { "$ref": "#/definitions/sha256" }
+      }
+    },
+    "payloadEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "relativePath",
+        "sizeBytes",
+        "sha256",
+        "componentId",
+        "artifactRole",
+        "installTargetPath",
+        "targetStage"
+      ],
+      "properties": {
+        "relativePath": { "$ref": "#/definitions/payloadRelativePath" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/definitions/sha256" },
+        "componentId": { "type": "string", "minLength": 1 },
+        "artifactRole": { "type": "string", "minLength": 1 },
+        "installTargetPath": { "$ref": "#/definitions/installTargetPath" },
+        "targetStage": { "type": "string", "enum": ["app", "tmp"] },
+        "sourceRelativePath": {
+          "$ref": "#/definitions/normalizedRelativePath",
+          "description": "Repository-relative source file the digest was computed from; null-equivalent entries (from the build artifact inventory) omit it."
+        }
+      }
+    },
+    "exclusionReason": {
+      "type": "string",
+      "enum": [
+        "mapping-exclusion",
+        "private-key",
+        "credential-file",
+        "user-data",
+        "machine-configuration",
+        "recovery-artifact",
+        "log-file",
+        "temporary-file",
+        "git-metadata",
+        "test-executable",
+        "retired-component"
+      ]
+    },
+    "excludedEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relativePath", "reason", "componentId"],
+      "properties": {
+        "relativePath": { "type": "string", "minLength": 1 },
+        "reason": { "$ref": "#/definitions/exclusionReason" },
+        "componentId": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
