@@ -323,3 +323,23 @@ Dictionary schemas, D-fixture provenance prefix.
 
 See `BR08-D.md`, `BR08-D-release-automation.md`, `BR08-D-ci-safety.md`,
 `BR08-D-test-matrix.md`, `BR08-D-exit-review.md`.
+
+## BR08-E — Installer compilation, payload comparison (NQ-57) and upgrade/downgrade safeguards
+
+Status date: 2026-12-23. Base HEAD: `a75e8f51ddd2ca923cb3bc1d85097cdcd9044e87` (BR08-D checkpoint parent). BR08-E changes are uncommitted for operator review.
+
+Verdict: **BR08-E SOURCE COMPLETE — COMPILED PAYLOAD QUALIFIED (PRODUCTION RELEASE BLOCKED ON BR08/23)**
+
+| Area | Status | Evidence |
+|---|---|---|
+| Toolchain discovery | COMPLETE (read-only) | ISCC.exe **6.7.3 present** (`%LOCALAPPDATA%\Programs\Inno Setup 6`, registry-confirmed; previously unavailable); innounp/innoextract absent (not installed, per boundaries) |
+| .iss upgrade safeguards | SOURCE COMPLETE + COMPILES | installed-version detection via shared-AppId uninstall key (HKLM64/HKCU64, read-only), semver parser with pre-release rule, `IsDowngradeOverExistingInstall` gate in `PrepareToInstall` (downgrade aborts with actionable message; silent modes exit non-zero; repair/upgrade allowed; unparsable never blocks); templates `uninsneveruninstall` added; no `[InstallDelete]`/`[UninstallDelete]`; Inno-Pascal `PosEx`/`TryStrToInt`/`Val` gaps solved; **real ISCC compile succeeds** |
+| Compiler wrapper | SOURCE COMPLETE + EXECUTED | `scripts/Invoke-UniWampInstallerCompile.ps1`: authoritative `-IsccPath`, deterministic discovery, Development/SyntheticTest staged compilation with atomic temp→staged move (failed compile preserves prior artifact, no partial .exe), ShouldProcess `-WhatIf` zero-write with exact planned command line, Release refused exit 2 |
+| Orchestrator integration | COMPLETE | `-CompileInstallers` invokes the wrapper at the BR08-E boundary in Development/SyntheticTest (exit 2 tolerated/recorded; 1/3 stop); Release never compiles, blocked exit 2 on BR08/23 |
+| NQ-57 payload comparison | **QUALIFIED (exit 0 on a real compilation)** | `[Setup] OutputManifestFile` (ISCC 6.7.3) + `scripts/Compare-UniWampInstallerPayload.ps1`: first run found real drift (cmder vendored `.git*` compiled in → `Excludes` fixed; stale expected manifest regenerated); recompiled → **matched=3118/3118, findings=0, exit 0** (per-file SHA-256 + size, compiler-issued); synthetic fixtures prove missing/extra/digest/leak detection (T07–T11); raw-exe extraction comparison remains optional (unpackers absent, NQ-57 note) |
+| BR08-E suite | VERIFIED | `scripts/verify-br08-installer-compile.ps1`: 15/15 exit 0, including live compile + comparison (T13) and the operator spot-check misplaced-file negative test (T15, exact anchored matching) |
+| Final consolidated battery | VERIFIED | BR08-D 13/13; C3 30/30; C2 40/40; C1 43/43; BR08-B 30/30 + controls 43/43; `validate` 30/30 (modified `.issinc`); Release `-WhatIf`/eligibility exit 2; `git diff --check` exit 0; tracked manifest `f0261925…90c16d` unchanged; DUnitX 361/361 retained |
+| BR08/23 disposition | **OPEN** (unchanged) | no approval state modified; production release generation stays blocked (exit 2); staged Development compilation is clearly non-release-named and git-ignored |
+
+See `BR08-E.md`, `BR08-E-compilation-pipeline.md`, `BR08-E-upgrade-safeguards.md`,
+`BR08-E-test-matrix.md`, `BR08-E-exit-review.md`.

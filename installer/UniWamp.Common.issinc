@@ -87,6 +87,10 @@ SetupIconFile=..\src\UniWamp_Icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
 SolidCompression=yes
+; BR08-E (NQ-57): compiler-issued manifest of every payload file that went into
+; the compiled installer (destination, source, size, digest), written next to
+; the compiled executable for expected-vs-compiled payload comparison.
+OutputManifestFile=compile-manifest.txt
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -137,9 +141,9 @@ Source: "..\src\tmpbuild\bin\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreve
 Source: "..\src\UniWamp_Icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\runtime\apache\*"; DestDir: "{app}\runtime\apache"; Excludes: "httpd.conf,httpd.conf.bak*"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\mariadb\*"; DestDir: "{app}\runtime\mariadb"; Excludes: "data\*,data.bak-*,data_backup\*,my.ini,my.ini.bak*"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs createallsubdirs ignoreversion onlyifdoesntexist
+Source: "..\templates\*"; DestDir: "{app}\templates"; Flags: recursesubdirs createallsubdirs ignoreversion onlyifdoesntexist uninsneveruninstall
 Source: "..\home\*"; DestDir: "{app}\home"; Flags: recursesubdirs createallsubdirs ignoreversion
-Source: "..\bin\cmder\*"; DestDir: "{app}\bin\cmder"; Excludes: "config\*"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\bin\cmder\*"; DestDir: "{app}\bin\cmder"; Excludes: "config\*,.git*,.git\*,.github\*"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\lite-xl\*"; DestDir: "{app}\runtime\tools\lite-xl"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\putty\*"; DestDir: "{app}\runtime\tools\putty"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\runtime\tools\winscp\*"; DestDir: "{app}\runtime\tools\winscp"; Excludes: "WinSCP.ini,winscp.rnd,temp\*"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -572,9 +576,210 @@ begin
   end;
 end;
 
+// --- BR08-E installed-version detection, downgrade protection -----------------
+// Reads the Inno Setup uninstall registry key for the shared AppId (written by
+// every previous UniWamp installer, profile-independent) and returns its
+// DisplayVersion (semantic version with optional pre-release suffix, for
+// example 0.2.0-beta). Empty string when no previous installation is recorded.
+// Registry access is read-only; no user files are read or modified.
+function GetInstalledDisplayVersion: string;
+var
+  VersionText: string;
+begin
+  Result := '';
+  // The uninstall key name is the shared AppId (BR08-B) with Inno's _is1
+  // suffix; '{{' below is the escaped literal '{' so the Pascal string reads
+  // '{B1E4A0B5-4D8E-4D2A-8D1B-9D7D2A77F3C1}_is1'.
+  if RegQueryStringValue(HKLM64,
+      'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{{B1E4A0B5-4D8E-4D2A-8D1B-9D7D2A77F3C1}_is1',
+      'DisplayVersion', VersionText) then
+  begin
+    Result := Trim(VersionText);
+    exit;
+  end;
+  if RegQueryStringValue(HKCU64,
+      'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{{B1E4A0B5-4D8E-4D2A-8D1B-9D7D2A77F3C1}_is1',
+      'DisplayVersion', VersionText) then
+  begin
+    Result := Trim(VersionText);
+  end;
+end;
+
+// Integer parse helper (Val/TryStrToInt are not available in Inno Pascal
+// Script): strict digit-only parse with sign support.
+function TryParseInteger(const S: string; var Value: Integer): Boolean;
+var
+  I: Integer;
+  Negative: Boolean;
+  Digits, Ch: string;
+begin
+  Result := False;
+  Value := 0;
+  Digits := Trim(S);
+  if Digits = '' then
+    exit;
+  Negative := False;
+  if Copy(Digits, 1, 1) = '-' then
+  begin
+    Negative := True;
+    Digits := Copy(Digits, 2, MaxInt);
+  end
+  else if Copy(Digits, 1, 1) = '+' then
+    Digits := Copy(Digits, 2, MaxInt);
+  if Digits = '' then
+    exit;
+  for I := 1 to Length(Digits) do
+  begin
+    Ch := Copy(Digits, I, 1);
+    if (Ch < '0') or (Ch > '9') then
+      exit;
+    Value := (Value * 10) + (Ord(Ch[1]) - Ord('0'));
+  end;
+  if Negative then
+    Value := -Value;
+  Result := True;
+end;
+
+// Parses "X.Y.Z[-prerelease]" (with optional fourth numeric part) into
+// NumericTriple (X*1000000 + Y*1000 + Z), HasPrerelease and PrereleaseText.
+// Returns False when the text is not a recognizable UniWamp version.
+function ParseUniWampVersion(const VersionText: string; var NumericTriple: Integer;
+  var HasPrerelease: Boolean; var PrereleaseText: string): Boolean;
+var
+  Work, Core, PrePart: string;
+  Dot1, Dot2, Dash, I: Integer;
+  Major, Minor, Patch: Integer;
+begin
+  Result := False;
+  Work := Trim(VersionText);
+  if Work = '' then
+    exit;
+  if Pos('v', Work) = 1 then
+    Work := Copy(Work, 2, MaxInt);
+  Dash := Pos('-', Work);
+  if Dash > 0 then
+  begin
+    Core := Copy(Work, 1, Dash - 1);
+    PrePart := Copy(Work, Dash + 1, MaxInt);
+  end
+  else
+  begin
+    Core := Work;
+    PrePart := '';
+  end;
+  Dot1 := Pos('.', Core);
+  if Dot1 = 0 then
+    exit;
+  Dot2 := 0;
+  for I := Dot1 + 1 to Length(Core) do
+  begin
+    if Copy(Core, I, 1) = '.' then
+    begin
+      Dot2 := I;
+      break;
+    end;
+  end;
+  if Dot2 = 0 then
+    exit;
+  if not TryParseInteger(Copy(Core, 1, Dot1 - 1), Major) then
+    exit;
+  if not TryParseInteger(Copy(Core, Dot1 + 1, Dot2 - Dot1 - 1), Minor) then
+    exit;
+  Patch := 0;
+  if (Length(Core) > Dot2) and (Copy(Core, Dot2 + 1, MaxInt) <> '') then
+    if not TryParseInteger(Copy(Core, Dot2 + 1, MaxInt), Patch) then
+      exit;
+  if (Major < 0) or (Minor < 0) or (Patch < 0) then
+    exit;
+  NumericTriple := (Major * 1000000) + (Minor * 1000) + Patch;
+  HasPrerelease := (PrePart <> '');
+  PrereleaseText := LowerCase(PrePart);
+  Result := True;
+end;
+
+// BR08-E downgrade protection. Compares the candidate (this installer's)
+// version against the installed version:
+//   Relation =  1  candidate is a forward upgrade (allowed)
+//   Relation =  0  same version (repair/reinstall allowed)
+//   Relation = -1  candidate is OLDER than the installed version (downgrade;
+//                  blocked by the PrepareToInstall gate below)
+// Pre-release rule (semver): equal numeric triple compares pre-release against
+// stable — a stable build upgrades a pre-release build; a pre-release build is
+// older than the stable build with the same numeric version. Two pre-release
+// builds compare lexically and case-insensitively. Returns False when either
+// version cannot be parsed (unrecognized installed state never blocks).
+function CompareUniWampVersions(const InstalledText, CandidateText: string;
+  var Relation: Integer): Boolean;
+var
+  InstalledNumeric, CandidateNumeric: Integer;
+  InstalledPre, CandidatePre: Boolean;
+  InstalledPreText, CandidatePreText: string;
+begin
+  Result := False;
+  Relation := 0;
+  if not ParseUniWampVersion(InstalledText, InstalledNumeric, InstalledPre, InstalledPreText) then
+    exit;
+  if not ParseUniWampVersion(CandidateText, CandidateNumeric, CandidatePre, CandidatePreText) then
+    exit;
+  Result := True;
+  if CandidateNumeric > InstalledNumeric then
+  begin
+    Relation := 1;
+    exit;
+  end;
+  if CandidateNumeric < InstalledNumeric then
+  begin
+    Relation := -1;
+    exit;
+  end;
+  if (not InstalledPre) and (not CandidatePre) then
+    Relation := 0
+  else if InstalledPre and (not CandidatePre) then
+    Relation := 1
+  else if (not InstalledPre) and CandidatePre then
+    Relation := -1
+  else if CandidatePreText > InstalledPreText then
+    Relation := 1
+  else if CandidatePreText < InstalledPreText then
+    Relation := -1
+  else
+    Relation := 0;
+end;
+
+// BR08-E downgrade-protection gate (called from PrepareToInstall after the
+// profile-transition gate). Aborts the installation with an actionable
+// message — including a non-zero setup exit in /SILENT and /VERYSILENT modes —
+// when this installer is OLDER than the installed UniWamp version. Same
+// version runs as repair/reinstall and forward upgrades proceed cleanly.
+// An unrecognized previous version never blocks (first install or legacy
+// install without a parseable DisplayVersion).
+function IsDowngradeOverExistingInstall(var DowngradeMessage: string): Boolean;
+var
+  InstalledVersion: string;
+  Relation: Integer;
+begin
+  Result := False;
+  InstalledVersion := GetInstalledDisplayVersion;
+  if InstalledVersion = '' then
+    exit;
+  if not CompareUniWampVersions(InstalledVersion, '{#UniWampSemanticVersion}', Relation) then
+    exit;
+  if Relation = -1 then
+  begin
+    Result := True;
+    DowngradeMessage :=
+      'This UniWamp installer is version {#UniWampSemanticVersion}, but version ' +
+      InstalledVersion + ' is already installed.' + #13#10#13#10 +
+      'Installing an older version over a newer installation is blocked to protect installer-owned application and runtime files from accidental downgrade.' + #13#10#13#10 +
+      'Your projects, databases, local configuration, virtual hosts, SSL certificates, backups, and modified templates are never touched by this check.' + #13#10#13#10 +
+      'Recovery recommendation: run the newer installer again, or uninstall UniWamp from Settings > Apps (user state is preserved) and install this version into the same folder.';
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   InstallDir: string;
+  DowngradeMessage: string;
   PreviousProfile: string;
   Ancestor: string;
   ErrorMessage: string;
@@ -626,6 +831,12 @@ begin
         'Recovery recommendation: back up your projects and database, uninstall UniWamp from Settings > Apps (config, projects, MariaDB data, certificates, backups, and recovery state are preserved), then run this installer into the same folder. Alternatively run the Full profile to upgrade in place.';
       exit;
     end;
+  end;
+
+  if IsDowngradeOverExistingInstall(DowngradeMessage) then
+  begin
+    Result := DowngradeMessage;
+    exit;
   end;
 
   if FileExists(JoinPath(InstallDir, 'config\recovery\active-operation.json')) then

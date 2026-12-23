@@ -39,7 +39,11 @@ param(
   [string]$OutputDirectory = '',
   # accepted for callers that pass -Force habitually; deliberately inert:
   # -WhatIf always wins and no operation bypasses ShouldProcess.
-  [switch]$Force
+  [switch]$Force,
+  # BR08-E: when set, Development/SyntheticTest runs invoke the installer
+  # compiler wrapper at the compilation boundary (exit 2 tolerated when ISCC
+  # is unavailable). Release compilation stays disabled while BR08/23 is open.
+  [switch]$CompileInstallers
 )
 
 $ErrorActionPreference = 'Stop'
@@ -210,12 +214,32 @@ foreach ($profileName in $profiles) {
     if ($r.Code -gt $script:OrchestratorExit) { $script:OrchestratorExit = $r.Code }
   }
 
-  # installer compilation boundary (BR08-E): recorded, never invoked here.
-  # The distribution generator stages the record with finalArtifact.present
-  # reflecting reality (absent until BR08-E compiles and this gate opens).
-  Write-OrchestratorStep 'installer compilation boundary: BR08-E gated; ISCC.exe deliberately not invoked'
-  if ($PSCmdlet.ShouldProcess('installer compilation (BR08-E)', 'record compilation boundary (no compiler invoked)')) {
-    Write-OrchestratorStep 'boundary recorded: final installer artifact remains absent'
+  # installer compilation boundary (BR08-E): Release mode never compiles here.
+  # Development/SyntheticTest may invoke the compiler wrapper when
+  # -CompileInstallers is set; an unavailable compiler (exit 2) is tolerated
+  # and recorded. The distribution generator stages the record with
+  # finalArtifact.present reflecting reality (absent for staged diagnostics).
+  if ($modeName -eq 'Release') {
+    Write-OrchestratorStep 'installer compilation boundary: BR08-E gated; release compilation disabled while BR08/23 approvals are pending'
+  }
+  elseif (-not $CompileInstallers) {
+    Write-OrchestratorStep 'installer compilation boundary: BR08-E gated (pass -CompileInstallers to compile staged non-release installers when ISCC.exe is available)'
+    if ($PSCmdlet.ShouldProcess('installer compilation (BR08-E)', 'record compilation boundary (no compiler invoked)')) {
+      Write-OrchestratorStep 'boundary recorded: final installer artifact remains absent'
+    }
+  }
+  else {
+    if ($PSCmdlet.ShouldProcess(('staged installer for profile {0}' -f $profileName), 'compile non-release installer via Invoke-UniWampInstallerCompile')) {
+      $r = Invoke-OrchestratorChild -ToolPath (Join-Path $script:ToolDir 'Invoke-UniWampInstallerCompile.ps1') -Arguments @(
+        '-Mode', $modeName, '-Profile', $profileName, '-RootPath', $RootPath,
+        '-OutputDirectory', (Join-Path $RootPath 'installer/Output/staged')) `
+        -Label ("installer compilation ({0})" -f $profileName)
+      if ($r.Code -in @(1, 3)) { Stop-Orchestrator -Code $r.Code -Reason 'installer compilation step failed' }
+      if ($r.Code -eq 2) {
+        Write-OrchestratorStep 'installer compilation unavailable (ISCC.exe missing or prerequisites missing); boundary recorded, pipeline continues'
+      }
+      if ($r.Code -gt $script:OrchestratorExit) { $script:OrchestratorExit = $r.Code }
+    }
   }
 
   $distributionOut = Join-Path $OutputDirectory ("distribution-manifest.{0}.{1}.json" -f $modeName, $profileName)

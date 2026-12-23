@@ -500,3 +500,24 @@ BR08-E: when compilation is authorized, NQ-57 (compiled installer payload
 comparison) and NQ-46..NQ-55 execute against the orchestrator-driven chain, and
 NQ-58 (production release generation with completed approvals) runs the Release
 mode end-to-end. Existing NQ-01..NQ-58 identifiers and states are unchanged.
+
+## BR08-E NQ-57 update (2026-12-23)
+
+- **NQ-57 — compiled installer payload comparison: QUALIFIED via
+  compiler-issued manifest.** ISCC.exe 6.7.3 is now present on this host, a
+  real PHP82 installer was compiled (`Development/staged`, compiler exit 0),
+  and `scripts/Compare-UniWampInstallerPayload.ps1` compared the compiler-issued
+  `OutputManifestFile` (per-file SHA-256 + original size of the actual compiled
+  payload) against the staged expected payload manifest: **matched=3118/3118,
+  findings=0, exit 0**. The first run caught and fixed genuine drift (cmder
+  vendored `.git*` files compiled into the installer; cmder `Excludes` now
+  `.git*,.git\*,.github\*`). Residual (optional re-verification layer, not a
+  gap in the exact-match evidence): raw-exe extraction comparison with
+  innounp.exe/innoextract.exe is unavailable on this host and their
+  installation is prohibited by boundaries; if an extraction tool is later
+  approved, `-ExtractedDir` mode of the same comparator re-verifies the compiled
+  .exe directly.
+- NQ-49/NQ-51 partial source progress: installed-version detection and the
+  downgrade-protection gate now exist in `installer/UniWamp.Common.issinc` and
+  compile (real ISCC run); actual execution of an upgrade/downgrade-abort on a
+  real machine remains the BR09 native pass (NQ-46..NQ-55 unchanged).
