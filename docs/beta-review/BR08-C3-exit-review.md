@@ -98,8 +98,10 @@ Combined BR08-C2/C3 commit created after source qualification:
   changes (none exist).
 - `git diff --cached --check` exit 0 before commit. Commit message:
   `feat: generate and verify staged distribution manifests with integrity bindings (BR08-C2/C3)`.
-- Not pushed, not tagged. Commit SHA and parent are recorded in `register.md`
-  and in the session report.
+- Commit `2b8cf2ccc1a5563437f52ae7da1a749acb76cc3f` (parent
+  `f0a5e93c6480fddc369bedde86d4b067847e3c01`, 25 files changed, 5592
+  insertions), recorded in `register.md` by follow-up commit
+  `docs(br08-c3): record local checkpoint SHA`. Not pushed, not tagged.
 
 ## BR08-D eligibility
 

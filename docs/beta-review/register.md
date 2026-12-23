@@ -276,7 +276,7 @@ See `BR08-C2.md`, `BR08-C2-manifest-schemas.md`, `BR08-C2-generation-pipeline.md
 
 ## BR08-C3 — Manifest integrity qualification, integration and local checkpoint
 
-Status date: 2026-12-23. Base HEAD: `f0a5e93c6480fddc369bedde86d4b067847e3c01`. Combined BR08-C2/C3 checkpoint commit created locally (SHA below); not pushed or tagged.
+Status date: 2026-12-23. Base HEAD: `f0a5e93c6480fddc369bedde86d4b067847e3c01`. Combined BR08-C2/C3 checkpoint commit created locally: 2b8cf2ccc1a5563437f52ae7da1a749acb76cc3f (parent f0a5e93c6480fddc369bedde86d4b067847e3c01, 25 files); record-SHA follow-up commit documented below; not pushed or tagged.
 
 Verdict: **BR08-C2/C3 CHECKPOINT COMPLETE — PRODUCTION ELIGIBILITY BLOCKED AS EXPECTED**
 
