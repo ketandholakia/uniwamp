@@ -298,7 +298,7 @@ See `BR08-C3.md`, `BR08-C3-integrity-review.md`, `BR08-C3-payload-policy.md`,
 
 ## BR08-D — Release automation, PowerShell WhatIf, idempotency and CI safety
 
-Status date: 2026-12-23. Base HEAD: `0afd83cc9f115260bc072331e95404a42621631a` (BR08-C2/C3 checkpoint + SHA-record commit). BR08-D changes are uncommitted for operator review.
+Status date: 2026-12-23. Base HEAD: `0afd83cc9f115260bc072331e95404a42621631a` (BR08-C2/C3 checkpoint + SHA-record commit). BR08-D checkpoint commit: 465f7d5783bba34c598e784fcfe4c8f1dfdc6c17 (parent 0afd83cc9f115260bc072331e95404a42621631a, 18 files); SHA-record follow-up commit documented below. Not pushed or tagged.
 
 Verdict: **BR08-D SOURCE COMPLETE — PRODUCTION RELEASE GENERATION BLOCKED AS EXPECTED**
 

@@ -114,4 +114,7 @@ untouched. Non-interactivity verified by T11 (fast, prompt-free failure).
 - `installer/distribution-manifest.json` byte-identical
   (`f0261925…90c16d`); dependencies inventory and schema unmodified;
   `git diff --check` exit 0.
-- Nothing committed, pushed, or tagged.
+- Checkpoint commit `465f7d5783bba34c598e784fcfe4c8f1dfdc6c17` (parent
+  `0afd83cc9f115260bc072331e95404a42621631a`, 18 files changed, 1416
+  insertions, 50 deletions), recorded in `register.md` by follow-up commit
+  `docs(br08-d): record local checkpoint SHA`. Not pushed, not tagged.
