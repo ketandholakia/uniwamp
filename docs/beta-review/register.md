@@ -295,3 +295,31 @@ Verdict: **BR08-C2/C3 CHECKPOINT COMPLETE — PRODUCTION ELIGIBILITY BLOCKED AS 
 
 See `BR08-C3.md`, `BR08-C3-integrity-review.md`, `BR08-C3-payload-policy.md`,
 `BR08-C3-eligibility-accounting.md`, `BR08-C3-test-matrix.md`, `BR08-C3-exit-review.md`.
+
+## BR08-D — Release automation, PowerShell WhatIf, idempotency and CI safety
+
+Status date: 2026-12-23. Base HEAD: `0afd83cc9f115260bc072331e95404a42621631a` (BR08-C2/C3 checkpoint + SHA-record commit). BR08-D changes are uncommitted for operator review.
+
+Verdict: **BR08-D SOURCE COMPLETE — PRODUCTION RELEASE GENERATION BLOCKED AS EXPECTED**
+
+| Area | Status | Evidence |
+|---|---|---|
+| Release orchestrator | SOURCE COMPLETE | `scripts/Invoke-UniWampRelease.ps1`: preflight → BR08-C1 eligibility verification → workspace state → build inventory → payload manifests → BR08-E compiler boundary (recorded, never invoked) → distribution manifests → VerifyChain; modes Development/SyntheticTest/Release; profiles PHP82–85/Full/All; Release production-anchored (exit 3 on non-authoritative roots), blocked exit 2 while BR08/23 is open |
+| ShouldProcess (-WhatIf) | VERIFIED | native `SupportsShouldProcess`; all mutations guarded; read-only checks always run; `-WhatIf` wins over the inert `-Force`; zero-write proofs T01/T02; production dry-run exit 2 with staging byte-identical (T03); ConfirmImpact Medium keeps CI prompt-free |
+| Idempotency & atomic writes | VERIFIED | repeat runs byte-identical + VerifyChain green (T04); temp-file + `File.Replace`/`Move` atomic write; failed run never corrupts prior records (T05) |
+| Runtime determinism | OPTION A IMPLEMENTED | repository-owned canonical JSON writer (2-space, LF, insertion order, invariant integers, explicit nulls) in `UniWamp.Manifest.Common.ps1`; PS 5.1 vs pwsh 7 byte-identical records and digests proven (T09); CI pins `shell: powershell` |
+| Clean-tree enforcement | VERIFIED | tracked-dirty + untracked-in-payload-root classification with payload-root containment (T06–T08); Release gate fires after approvals; `workspaceState` metadata recorded in all record schemas; non-payload untracked files and ignored diagnostics never block |
+| CI safety | COMPLETE | new validation-only `manifest-integrity` job in `windows-build.yml` (5.1 pinned, contents:read, no persist-credentials, explicit exit propagation, no compile/sign/tag/publish/approval bypass); `docs-site.yml` untouched; no secrets referenced |
+| C3 sanity checks | COMPLETE | validator required-presence semantics proven (omitted nullable → exit 1; explicit null → exit 0) via null-preserving JSON loader (pwsh7 `-AsHashtable` / PS 5.1 `JavaScriptSerializer`); shipped CA-bundle over-exclusion found and fixed (Git `etc/pki/ca-trust` + PHP `extras/ssl` bundles now content-classified: PRIVATE KEY → excluded, certificates/bundles → included); real payload 3115 → 3117 files |
+| Final consolidated battery | VERIFIED | BR08-D 13/13 exit 0; C3 30/30 exit 0; C2 40/40 exit 0; C1 43/43 exit 0; BR08-B verifier 30/30 + controls 43/43 exit 0; `build-installer.bat validate` 30/30 exit 0; staged records structurally valid (exit 0 ×3); Release -WhatIf exit 2 zero writes; Release eligibility exit 2 no artifacts; `git diff --check` exit 0; tracked manifest `f0261925…90c16d` unchanged; DUnitX 361/361 retained |
+| BR08/23 disposition | **OPEN** (unchanged) | no approval state modified; release generation remains structurally blocked (orchestrator exit 2 with `BR08/23` stop message) |
+
+Defects found and fixed during BR08-D (details in `BR08-D-exit-review.md`):
+missing workspace-classifier function, pwsh7-vs-5.1 divergent git-failure
+handling, canonical serializer List/PSCustomObject branch-order crash
+(`SyncRoot`), validator `.Contains` overload failure on JS-serializer
+dictionaries (three shape-aware lookup sites), schema definitions lookup on
+Dictionary schemas, D-fixture provenance prefix.
+
+See `BR08-D.md`, `BR08-D-release-automation.md`, `BR08-D-ci-safety.md`,
+`BR08-D-test-matrix.md`, `BR08-D-exit-review.md`.

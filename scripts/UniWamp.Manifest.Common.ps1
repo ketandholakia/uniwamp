@@ -247,9 +247,163 @@ function Read-ManifestJsonDocument {
 }
 
 function ConvertTo-ManifestJson {
-  # Deterministic serialization: ordered dictionaries keep insertion order.
+  # BR08-D canonical JSON serialization. Replaces ConvertTo-Json, whose
+  # formatting differs between Windows PowerShell 5.1 and pwsh 7 (documented
+  # in BR08-C3): this writer produces byte-identical canonical JSON on both
+  # runtimes. Format: 2-space indent, LF line endings, '"key": value',
+  # deterministic property order (insertion order for ordered dictionaries
+  # and PSCustomObject members; ordinal key sort for unordered hashtables),
+  # integers via invariant culture, lowercase booleans, explicit nulls
+  # (always emitted), control characters escaped as \u00xx.
   param($Object)
-  return (ConvertTo-Json -InputObject $Object -Depth 12)
+  $builder = New-Object System.Text.StringBuilder
+  $null = Add-ManifestJsonNode -Builder $builder -Node $Object -Indent ''
+  $null = $builder.Append("`n")
+  return $builder.ToString()
+}
+
+function Add-ManifestJsonNode {
+  param([System.Text.StringBuilder]$Builder, $Node, [string]$Indent)
+  $childIndent = ($Indent + '  ')
+  if ($null -eq $Node) {
+    $null = $Builder.Append('null')
+    return $Builder
+  }
+  if ($Node -is [bool]) {
+    $null = $Builder.Append($(if ($Node) { 'true' } else { 'false' }))
+    return $Builder
+  }
+  if ($Node -is [int] -or $Node -is [long] -or $Node -is [Int64] -or $Node -is [Int32]) {
+    $null = $Builder.Append([Convert]::ToString([long]$Node, [System.Globalization.CultureInfo]::InvariantCulture))
+    return $Builder
+  }
+  if ($Node -is [double] -or $Node -is [single] -or $Node -is [decimal]) {
+    throw ("canonical JSON serializer: non-integer numeric value is not canonical-serializable: {0}" -f $Node)
+  }
+  if ($Node -is [string]) {
+    $null = $Builder.Append((ConvertTo-ManifestJsonString -Value $Node))
+    return $Builder
+  }
+  if ($Node -is [System.Collections.IDictionary]) {
+    # ordered dictionaries keep insertion order; unordered hashtables are
+    # ordinal-sorted so both shapes serialize deterministically
+    $keys = New-Object System.Collections.Generic.List[string]
+    foreach ($key in $Node.Keys) { $keys.Add([string]$key) }
+    $isOrdered = ($Node -is [System.Collections.Specialized.OrderedDictionary])
+    if (-not $isOrdered) { $keys.Sort([System.StringComparer]::Ordinal) }
+    if ($keys.Count -eq 0) { $null = $Builder.Append('{}'); return $Builder }
+    $null = $Builder.Append("{`n")
+    $first = $true
+    foreach ($key in $keys) {
+      if (-not $first) { $null = $Builder.Append(",`n") }
+      $first = $false
+      $null = $Builder.Append($childIndent)
+      $null = $Builder.Append((ConvertTo-ManifestJsonString -Value $key))
+      $null = $Builder.Append(': ')
+      $null = Add-ManifestJsonNode -Builder $Builder -Node $Node[$key] -Indent $childIndent
+    }
+    $null = $Builder.Append("`n").Append($Indent).Append('}')
+    return $Builder
+  }
+  # enumerable collections BEFORE the PSCustomObject branch: on this PowerShell
+  # build every object matches `-is [pscustomobject]` (PSObject adaptation),
+  # so a List[object] would otherwise be serialized through its adapted
+  # properties (Count/Capacity/SyncRoot) instead of its elements.
+  if ($Node -is [System.Collections.IEnumerable] -and -not ($Node -is [string])) {
+    $items = New-Object System.Collections.Generic.List[object]
+    foreach ($item in $Node) { $items.Add($item) }
+    if ($items.Count -eq 0) { $null = $Builder.Append('[]'); return $Builder }
+    $null = $Builder.Append("[`n")
+    $first = $true
+    foreach ($item in $items) {
+      if (-not $first) { $null = $Builder.Append(",`n") }
+      $first = $false
+      $null = $Builder.Append($childIndent)
+      $null = Add-ManifestJsonNode -Builder $Builder -Node $item -Indent $childIndent
+    }
+    $null = $Builder.Append("`n").Append($Indent).Append(']')
+    return $Builder
+  }
+  if ($Node -is [System.Management.Automation.PSCustomObject]) {
+    if ($null -eq $Node.PSObject.Properties -or @($Node.PSObject.Properties).Count -eq 0) {
+      $null = $Builder.Append('{}'); return $Builder
+    }
+    $null = $Builder.Append("{`n")
+    $first = $true
+    foreach ($p in $Node.PSObject.Properties) {
+      if (-not $first) { $null = $Builder.Append(",`n") }
+      $first = $false
+      $null = $Builder.Append($childIndent)
+      $null = $Builder.Append((ConvertTo-ManifestJsonString -Value $p.Name))
+      $null = $Builder.Append(': ')
+      $null = Add-ManifestJsonNode -Builder $Builder -Node $p.Value -Indent $childIndent
+    }
+    $null = $Builder.Append("`n").Append($Indent).Append('}')
+    return $Builder
+  }
+  throw ("canonical JSON serializer: unsupported value type '{0}'" -f $Node.GetType().FullName)
+}
+
+function ConvertTo-ManifestJsonString {
+  # JSON string literal with deterministic escaping: '"', '\' and control
+  # characters escaped; all other characters emitted literally (UTF-8).
+  param([string]$Value)
+  $sb = New-Object System.Text.StringBuilder
+  $null = $sb.Append('"')
+  foreach ($ch in $Value.ToCharArray()) {
+    switch ($ch) {
+      '"' { $null = $sb.Append('\"') }
+      '\' { $null = $sb.Append('\\') }
+      "`b" { $null = $sb.Append('\b') }
+      "`f" { $null = $sb.Append('\f') }
+      "`n" { $null = $sb.Append('\n') }
+      "`r" { $null = $sb.Append('\r') }
+      "`t" { $null = $sb.Append('\t') }
+      default {
+        if ([int]$ch -lt 0x20) {
+          $null = $sb.Append(('\u{0:x4}' -f [int]$ch))
+        }
+        else {
+          $null = $sb.Append($ch)
+        }
+      }
+    }
+  }
+  $null = $sb.Append('"')
+  return $sb.ToString()
+}
+
+function Write-ManifestJsonFile {
+  # Writes UTF-8 without BOM atomically: serialize fully in memory, write to a
+  # disposable temp file in the target directory, then Replace (existing
+  # target preserved on failure) or Move (new target). A failed or interrupted
+  # write never corrupts or removes a previously valid record.
+  param($Object, [Parameter(Mandatory = $true)][string]$Path, [string]$RepoRoot)
+  $protected = Test-ManifestProtectedOutputPath -OutputPath $Path -RepoRoot $RepoRoot
+  if ($null -ne $protected) {
+    throw "Refusing to overwrite protected production document: $protected"
+  }
+  $json = ConvertTo-ManifestJson -Object $Object
+  $dir = Split-Path -Parent $Path
+  if (-not [string]::IsNullOrEmpty($dir) -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  }
+  $tempPath = Join-Path $dir ('.' + (Split-Path -Leaf $Path) + '.tmp-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+  try {
+    [System.IO.File]::WriteAllText($tempPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+      [System.IO.File]::Replace($tempPath, $Path, $null)
+    }
+    else {
+      [System.IO.File]::Move($tempPath, $Path)
+    }
+  }
+  catch {
+    if (Test-Path -LiteralPath $tempPath -PathType Leaf) {
+      Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+    }
+    throw
+  }
 }
 
 function Test-ManifestProtectedOutputPath {
@@ -392,22 +546,154 @@ function Test-ManifestPathExcludedByPattern {
   return $false
 }
 
+function Get-ManifestPemContentClass {
+  # Content classification for PEM/CRT/CER/CSR payload candidates (BR08-D
+  # CA-bundle finding). Reads the first 4096 bytes and searches for PEM
+  # section headers:
+  #   'PRIVATE KEY'         -> 'private-key'
+  #   'CERTIFICATE REQUEST' -> 'certificate-request'
+  #   otherwise (BEGIN CERTIFICATE bundles, DER certificates, unknown) ->
+  #   'certificate' (public material; vendor-shipped CA bundles must ship)
+  # An unreadable or empty file fails safe to 'private-key'.
+  param([string]$FilePath)
+  try {
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return 'private-key' }
+    $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+    if ($null -eq $bytes -or $bytes.Length -eq 0) { return 'private-key' }
+    $take = [Math]::Min(4096, $bytes.Length)
+    $head = New-Object byte[] $take
+    [Array]::Copy($bytes, $head, $take)
+    $text = [System.Text.Encoding]::ASCII.GetString($head)
+    if ($text.Contains('PRIVATE KEY')) { return 'private-key' }
+    if ($text.Contains('CERTIFICATE REQUEST')) { return 'certificate-request' }
+    return 'certificate'
+  }
+  catch {
+    return 'private-key'
+  }
+}
+
+function Get-ManifestWorkspaceViolations {
+  # BR08-D workspace hygiene: classifies the Git working tree for release
+  # gating. Tracked modifications and untracked files INSIDE declared payload
+  # source roots are violations; untracked files outside payload roots (e.g.
+  # .agents/, AGENTS.md, portability reports) and git-ignored diagnostics are
+  # explicitly NOT violations. Returns lists plus a summary state.
+  param([Parameter(Mandatory = $true)][string]$RootPath, $Components)
+  $trackedDirty = New-Object System.Collections.Generic.List[string]
+  $untrackedPayload = New-Object System.Collections.Generic.List[string]
+  $ds = [System.IO.Path]::DirectorySeparatorChar
+
+  # payload containment roots: directory sources as directory prefixes,
+  # file sources as exact paths
+  $payloadDirPrefixes = New-Object System.Collections.Generic.List[string]
+  $payloadFilePaths = New-Object System.Collections.Generic.List[string]
+  if ($null -ne $Components) {
+    foreach ($component in $Components) {
+      if ($null -eq $component) { continue }
+      $sourcePath = [string](Get-ManifestProperty $component 'payloadMapping.sourcePath')
+      $safeSource = Test-ManifestSafeRelativePath -Path $sourcePath
+      if ($null -eq $safeSource) { continue }
+      $full = Get-ManifestFullPath -Path (Join-Path $RootPath ($safeSource.Replace('/', $ds)))
+      if (Test-Path -LiteralPath $full -PathType Container) {
+        if (-not $full.EndsWith($ds)) { $full += $ds }
+        $payloadDirPrefixes.Add($full) | Out-Null
+      }
+      else {
+        $payloadFilePaths.Add($full) | Out-Null
+      }
+    }
+  }
+
+  $statusLines = @()
+  $gitOk = $false
+  try {
+    $statusRaw = & git -C $RootPath status --porcelain 2>$null
+    if ($LASTEXITCODE -eq 0 -and $null -ne $statusRaw) {
+      $statusLines = @($statusRaw)
+      $gitOk = $true
+    }
+  }
+  catch {
+    $gitOk = $false
+  }
+  if (-not $gitOk) {
+    # git unavailable or failed: conservative dirty classification, identical
+    # on Windows PowerShell 5.1 (throws on stderr redirect) and pwsh 7
+    $trackedDirty.Add('git status unavailable; workspace cleanliness could not be verified') | Out-Null
+  }
+
+  foreach ($line in $statusLines) {
+    if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $xy = $line.Substring(0, 2)
+    $pathPart = $line.Substring(2).Trim()
+    if ($pathPart -match ' -> ') { $pathPart = ($pathPart -split ' -> ')[-1] }
+    if ($pathPart.StartsWith('"') -and $pathPart.EndsWith('"')) {
+      $pathPart = $pathPart.Trim('"').Replace('\"', '"')
+    }
+    $pathPart = $pathPart.Replace('/', $ds).TrimEnd($ds)
+    $full = Get-ManifestFullPath -Path (Join-Path $RootPath $pathPart)
+    if ($xy -eq '??') {
+      $inPayload = $false
+      foreach ($prefix in $payloadDirPrefixes) {
+        if ($full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { $inPayload = $true; break }
+      }
+      if (-not $inPayload) {
+        foreach ($filePath in $payloadFilePaths) {
+          if ($full.Equals($filePath, [System.StringComparison]::OrdinalIgnoreCase)) { $inPayload = $true; break }
+        }
+      }
+      if ($inPayload) { $untrackedPayload.Add($pathPart) | Out-Null }
+    }
+    else {
+      # any non-untracked porcelain entry is a tracked-state modification
+      $trackedDirty.Add(("tracked state {0}: {1}" -f $xy, $pathPart)) | Out-Null
+    }
+  }
+
+  $state = 'clean'
+  if ($untrackedPayload.Count -gt 0) { $state = 'untracked-payload-files' }
+  elseif ($trackedDirty.Count -gt 0) { $state = 'dirty' }
+  return @{
+    State            = $state
+    TrackedDirty     = $trackedDirty
+    UntrackedPayload = $untrackedPayload
+  }
+}
+
 function Get-ManifestSafetyExclusionReason {
-  # Mandatory payload safety policy (BR08-C2 section 12). Returns the exclusion
-  # reason for a payload-relative path, or $null when the entry is safe.
-  # Directory families match at any depth via segment patterns so nested user
-  # data (e.g. home/<app>/www/<project>) is excluded as well.
-  param([string]$PayloadRelativePath)
+  # Mandatory payload safety policy (BR08-C2 section 12, calibrated in
+  # BR08-C3/D). Returns the exclusion reason for a payload-relative path, or
+  # $null when the entry is safe. $FilePath supplies the on-disk file for
+  # content-based classification of PEM-family files.
+  param([string]$PayloadRelativePath, [string]$FilePath)
   $name = [System.IO.Path]::GetFileName($PayloadRelativePath)
 
-  # private-key
-  if ($name -imatch '\.(pem|key|p12|pfx|jks|keystore)$') { return 'private-key' }
+  # private-key: binary keystores and identity files are excluded by
+  # extension without content inspection.
+  if ($name -imatch '\.(key|p12|pfx|jks|keystore)$') { return 'private-key' }
   if ($name -imatch '^id_(rsa|dsa|ecdsa|ed25519)(\..*)?$') { return 'private-key' }
-  # machine-configuration: user-installed certificates and enrollment
-  # requests by file type. Deliberately NOT excluding ssl/certs DIRECTORY
-  # segments: shipped runtime support files live there too (e.g. PHP
-  # extras/ssl/openssl.cnf and legacy.dll are legitimate payload).
-  if ($name -imatch '\.(crt|cer|csr)$') { return 'machine-configuration' }
+  # PEM/CRT/CER/CSR files are content-classified (BR08-D CA-bundle finding):
+  # Git for Windows, PHP and cURL ship public CA trust bundles (cacert.pem,
+  # ca-bundle.trust.crt, tls-ca-bundle.pem, ...) inside mapped payload roots,
+  # and their TLS fails without them. Blanket *.pem/*.crt exclusion stripped
+  # them from the payload. Content sniffing distinguishes:
+  #   PRIVATE KEY material            -> excluded (private-key)
+  #   CERTIFICATE REQUEST (CSR)       -> excluded (machine-configuration)
+  #   certificates / CA bundles       -> included (public, vendor-shipped)
+  # BR08-D operator spot-check: certificates located in CONFIGURATION-family
+  # directories of a mapped component are user-installed local state (e.g.
+  # Apache vhost certs under conf/ssl), never vendor CA bundles (which live
+  # under etc/pki, extras/ssl, ssl/certs) — excluded as machine-configuration.
+  if ($name -imatch '\.(pem|crt|cer|csr)$' -and $PayloadRelativePath -imatch '(^|/)(conf|config)(/|$)') {
+    return 'machine-configuration'
+  }
+  if ($name -imatch '\.(pem|crt|cer|csr)$') {
+    $classification = Get-ManifestPemContentClass -FilePath $FilePath
+    if ($classification -eq 'private-key') { return 'private-key' }
+    if ($classification -eq 'certificate-request') { return 'machine-configuration' }
+    return $null
+  }
   # credential-file. Deliberately NOT matching '*password*': MariaDB password
   # hashing plugins and headers (e.g. caching_sha2_password.dll) are runtime
   # components, not credential material.

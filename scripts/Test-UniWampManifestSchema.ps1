@@ -42,10 +42,12 @@ function Add-ValidatorUnsupported {
 }
 
 function Get-ValidatorProperty {
+  # NOTE: contains-check uses ContainsKey (never Contains): PowerShell 5.1
+  # cannot resolve Dictionary<string,object>.Contains(string).
   param($Object, [string]$Name)
   if ($null -eq $Object) { return $null }
   if ($Object -is [System.Collections.IDictionary]) {
-    if ($Object.Contains($Name)) { return $Object[$Name] }
+    if ($Object.ContainsKey($Name)) { return $Object[$Name] }
     return $null
   }
   $p = $Object.PSObject.Properties[$Name]
@@ -65,12 +67,15 @@ function Get-ValidatorResolvedRef {
     Add-ValidatorUnsupported 'schema has no definitions section'
     return $null
   }
-  $p = $defs.PSObject.Properties[$name]
-  if ($null -eq $p) {
+  # shape-aware lookup (Get-ValidatorProperty handles Dictionary keys and
+  # PSCustomObject members); direct PSObject.Properties would fail on
+  # JS-serializer Dictionary schemas
+  $defEntry = Get-ValidatorProperty -Object $defs -Name $name
+  if ($null -eq $defEntry) {
     Add-ValidatorUnsupported ("unknown definition: {0}" -f $name)
     return $null
   }
-  return $p.Value
+  return $defEntry
 }
 
 function Test-ValidatorTypeMatch {
@@ -108,10 +113,19 @@ function Invoke-ValidatorNode {
     return
   }
 
-  # unsupported-construct detection (fail loud, never silent)
-  foreach ($prop in $SchemaNode.PSObject.Properties) {
-    if ($script:SupportedKeywords -notcontains $prop.Name) {
-      Add-ValidatorUnsupported ("unsupported schema keyword '{0}' at {1}" -f $prop.Name, $Path)
+  # unsupported-construct detection (fail loud, never silent). The schema may
+  # be a Dictionary (null-preserving loader) or a PSCustomObject; iterate the
+  # actual keyword names for each shape.
+  $keywordNames = @()
+  if ($SchemaNode -is [System.Collections.IDictionary]) {
+    foreach ($key in $SchemaNode.Keys) { $keywordNames += [string]$key }
+  }
+  else {
+    foreach ($p in $SchemaNode.PSObject.Properties) { $keywordNames += $p.Name }
+  }
+  foreach ($keywordName in $keywordNames) {
+    if ($script:SupportedKeywords -notcontains $keywordName) {
+      Add-ValidatorUnsupported ("unsupported schema keyword '{0}' at {1}" -f $keywordName, $Path)
     }
   }
 
@@ -180,7 +194,7 @@ function Invoke-ValidatorNode {
         # drops null-valued properties entirely, which surfaces here as absent
         $present = $false
         if ($Value -is [System.Collections.IDictionary]) {
-          if ($Value.Contains([string]$req)) { $present = $true }
+          if ($Value.ContainsKey([string]$req)) { $present = $true }
         }
         elseif ($null -ne $Value.PSObject.Properties[[string]$req]) {
           $present = $true
@@ -193,37 +207,50 @@ function Invoke-ValidatorNode {
     $props = Get-ValidatorProperty $SchemaNode 'properties'
     $additional = Get-ValidatorProperty $SchemaNode 'additionalProperties'
     if ($null -ne $props) {
-      foreach ($p in $props.PSObject.Properties) {
+      # schema may be a Dictionary (null-preserving loader) or a PSCustomObject;
+      # enumerate (name, schema) pairs for the actual shape
+      $schemaProps = New-Object System.Collections.Generic.List[object]
+      if ($props -is [System.Collections.IDictionary]) {
+        foreach ($key in $props.Keys) {
+          $schemaProps.Add([pscustomobject]@{ Name = [string]$key; Schema = $props[$key] }) | Out-Null
+        }
+      }
+      else {
+        foreach ($p in $props.PSObject.Properties) {
+          $schemaProps.Add([pscustomobject]@{ Name = $p.Name; Schema = $p.Value }) | Out-Null
+        }
+      }
+      foreach ($sp in $schemaProps) {
         # distinguish absent optional properties (skip) from present null
         # values (validate, e.g. type ["string","null"])
         $present = $false
         $child = $null
         if ($Value -is [System.Collections.IDictionary]) {
-          if ($Value.Contains($p.Name)) { $present = $true; $child = $Value[$p.Name] }
+          if ($Value.ContainsKey($sp.Name)) { $present = $true; $child = $Value[$sp.Name] }
         }
         else {
-          $m = $Value.PSObject.Properties[$p.Name]
+          $m = $Value.PSObject.Properties[$sp.Name]
           if ($null -ne $m) { $present = $true; $child = $m.Value }
         }
         if ($present) {
-          Invoke-ValidatorNode -SchemaRoot $SchemaRoot -SchemaNode $p.Value -Value $child -Path ("{0}.{1}" -f $Path, $p.Name)
+          Invoke-ValidatorNode -SchemaRoot $SchemaRoot -SchemaNode $sp.Schema -Value $child -Path ("{0}.{1}" -f $Path, $sp.Name)
         }
       }
-    }
-    if ($additional -eq $false -and $null -ne $props) {
-      $knownNames = @()
-      foreach ($p in $props.PSObject.Properties) { $knownNames += $p.Name }
-      if ($Value -is [System.Collections.IDictionary]) {
-        foreach ($key in $Value.Keys) {
-          if ($knownNames -notcontains [string]$key) {
-            Add-ValidatorError -Path $Path -Message ("unexpected property '{0}'" -f $key)
+      if ($additional -eq $false) {
+        $knownNames = @()
+        foreach ($sp in $schemaProps) { $knownNames += $sp.Name }
+        if ($Value -is [System.Collections.IDictionary]) {
+          foreach ($key in $Value.Keys) {
+            if ($knownNames -notcontains [string]$key) {
+              Add-ValidatorError -Path $Path -Message ("unexpected property '{0}'" -f $key)
+            }
           }
         }
-      }
-      else {
-        foreach ($p in $Value.PSObject.Properties) {
-          if ($knownNames -notcontains $p.Name) {
-            Add-ValidatorError -Path $Path -Message ("unexpected property '{0}'" -f $p.Name)
+        else {
+          foreach ($p in $Value.PSObject.Properties) {
+            if ($knownNames -notcontains $p.Name) {
+              Add-ValidatorError -Path $Path -Message ("unexpected property '{0}'" -f $p.Name)
+            }
           }
         }
       }
@@ -249,6 +276,38 @@ function Invoke-ValidatorNode {
 }
 
 # --- input gate ---------------------------------------------------------------
+# BR08-D: JSON is loaded null-preserving. Windows PowerShell 5.1's
+# ConvertFrom-Json silently drops properties whose JSON value is null, which
+# would make a present-but-null required property indistinguishable from an
+# omitted one (wrong for schemas with type ["string","null"]).
+#   pwsh 7  : ConvertFrom-Json -AsHashtable (preserves nulls, unordered)
+#   PS 5.1  : System.Web.Script.Serialization.JavaScriptSerializer
+#             (Dictionary<string,object>, nulls preserved)
+# The validator already handles IDictionary documents on both runtimes.
+function Read-ValidatorJsonDocument {
+  param([Parameter(Mandatory = $true)][string]$Path, [string]$Label)
+  $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+  if ($PSVersionTable.PSVersion.Major -ge 6) {
+    try {
+      return ,(ConvertFrom-Json -InputObject $raw -AsHashtable)
+    }
+    catch {
+      Write-Host ("ERROR: {0} is not valid JSON: {1}" -f $Label, $_.Exception.Message)
+      return $null
+    }
+  }
+  try {
+    Add-Type -AssemblyName System.Web.Extensions -ErrorAction Stop
+    $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $serializer.MaxJsonLength = [int]::MaxValue
+    return ,$serializer.DeserializeObject($raw)
+  }
+  catch {
+    Write-Host ("ERROR: {0} is not valid JSON: {1}" -f $Label, $_.Exception.Message)
+    return $null
+  }
+}
+
 if (-not (Test-Path -LiteralPath $SchemaPath -PathType Leaf)) {
   Write-Host ("ERROR: schema not found: {0}" -f $SchemaPath)
   exit 2
@@ -258,14 +317,10 @@ if (-not (Test-Path -LiteralPath $DocumentPath -PathType Leaf)) {
   exit 2
 }
 
-$schemaRaw = [System.IO.File]::ReadAllText($SchemaPath, [System.Text.Encoding]::UTF8)
-$docRaw = [System.IO.File]::ReadAllText($DocumentPath, [System.Text.Encoding]::UTF8)
-try { $schemaDoc = ConvertFrom-Json -InputObject $schemaRaw } catch {
-  Write-Host ("ERROR: schema is not valid JSON: {0}" -f $_.Exception.Message); exit 3
-}
-try { $doc = ConvertFrom-Json -InputObject $docRaw } catch {
-  Write-Host ("ERROR: document is not valid JSON: {0}" -f $_.Exception.Message); exit 1
-}
+$schemaDoc = Read-ValidatorJsonDocument -Path $SchemaPath -Label 'schema'
+if ($null -eq $schemaDoc) { exit 3 }
+$doc = Read-ValidatorJsonDocument -Path $DocumentPath -Label 'document'
+if ($null -eq $doc) { exit 1 }
 
 Invoke-ValidatorNode -SchemaRoot $schemaDoc -SchemaNode $schemaDoc -Value $doc -Path '$'
 

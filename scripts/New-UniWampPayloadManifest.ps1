@@ -207,7 +207,7 @@ function Add-ComponentEntry {
     return $false
   }
   # 2) mandatory payload safety policy
-  $safetyReason = Get-ManifestSafetyExclusionReason -PayloadRelativePath $PayloadRelative
+  $safetyReason = Get-ManifestSafetyExclusionReason -PayloadRelativePath $PayloadRelative -FilePath $File.FullName
   if ($null -ne $safetyReason) {
     $Excluded.Add([ordered]@{ relativePath = $PayloadRelative; reason = $safetyReason; componentId = $ComponentId }) | Out-Null
     return $false
@@ -402,7 +402,7 @@ if ($null -ne $buildInventory -and $null -ne $inventory) {
       Add-ManifestError -Result $result -Message ("component {0}: unsafe install target path '{1}'" -f $artifactId, $targetPath)
       continue
     }
-    $safetyReason = Get-ManifestSafetyExclusionReason -PayloadRelativePath $safeTarget
+    $safetyReason = Get-ManifestSafetyExclusionReason -PayloadRelativePath $safeTarget -FilePath $artifactFull
     if ($null -ne $safetyReason) {
       $excluded.Add([ordered]@{ relativePath = $safeTarget; reason = $safetyReason; componentId = $artifactId }) | Out-Null
       continue
@@ -493,6 +493,7 @@ if ($null -ne $buildRelativeForBinding) {
     -Sha256 (Get-ManifestSha256File -Path $BuildInventoryPath))
 }
 
+$workspaceViolations = Get-ManifestWorkspaceViolations -RootPath $RootPath -Components $(if ($null -ne $inventory) { Get-ManifestProperty $inventory 'components' } else { $null })
 $releaseEligible = ($modeName -eq 'Release' -and $result.Errors.Count -eq 0 -and $result.Pendings.Count -eq 0)
 $document = [ordered]@{
   schemaVersion    = '1.0'
@@ -503,6 +504,7 @@ $document = [ordered]@{
   generationMode   = $modeName
   releaseEligible  = $releaseEligible
   testOnly         = ($modeName -eq 'SyntheticTest')
+  workspaceState   = $workspaceViolations.State
   upstreamBindings = $upstreamBindings
   entries          = $orderedEntries
   excludedEntries  = $orderedExcluded

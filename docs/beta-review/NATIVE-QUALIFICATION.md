@@ -487,3 +487,16 @@ only; none of the items below was executed on this host.
   `releaseEligible: true` on a real profile.
   - Reason for deferral: all 23 active dependency approvals remain PENDING
     (BR08/23 OPEN); actual release generation stays disabled.
+
+## BR08-D note (2026-12-23)
+
+No new native qualification items were required by BR08-D. The PowerShell
+runtime question (5.1 vs pwsh 7 record formatting) was resolved in software via
+the canonical JSON writer (`UniWamp.Manifest.Common.ps1`), so no runtime-pin
+native item exists; CI additionally pins Windows PowerShell 5.1
+(`windows-build.yml`, `shell: powershell`). The orchestrator
+(`scripts/Invoke-UniWampRelease.ps1`) introduces a compiler **boundary** for
+BR08-E: when compilation is authorized, NQ-57 (compiled installer payload
+comparison) and NQ-46..NQ-55 execute against the orchestrator-driven chain, and
+NQ-58 (production release generation with completed approvals) runs the Release
+mode end-to-end. Existing NQ-01..NQ-58 identifiers and states are unchanged.

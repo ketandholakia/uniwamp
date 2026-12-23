@@ -26,6 +26,11 @@
     "generationMode": { "$ref": "#/definitions/generationMode" },
     "releaseEligible": { "type": "boolean" },
     "testOnly": { "type": "boolean" },
+    "workspaceState": {
+      "type": "string",
+      "enum": ["clean", "dirty", "untracked-payload-files"],
+      "description": "BR08-D diagnostic metadata: Git working-tree classification at generation time (tracked modifications and untracked files inside declared payload source roots)."
+    },
     "upstreamBindings": { "type": "array", "items": { "$ref": "#/definitions/upstreamBinding" } },
     "finalArtifact": { "$ref": "#/definitions/finalArtifact" },
     "statistics": {

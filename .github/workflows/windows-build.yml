@@ -38,3 +38,42 @@ jobs:
           & .\tests\run-all.ps1 -Root $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not $?) { exit 1 }
+
+  manifest-integrity:
+    name: Manifest integrity (validation-only)
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 60
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run read-only manifest and release-automation suites
+        shell: powershell
+        env:
+          CI: 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-ExecutionPolicy Bypass -Scope Process -Force
+          # BR08-D CI safety: validation-only. No compilation, signing,
+          # tagging, publishing, or approval bypasses run in CI.
+          $suites = @(
+            'scripts/verify-br08-manifests.ps1',
+            'scripts/verify-br08-integrity-chain.ps1',
+            'scripts/verify-br08-release-automation.ps1',
+            'scripts/verify-br08-dependencies.ps1',
+            'scripts/verify-br08-installer-profiles.ps1'
+          )
+          foreach ($suite in $suites) {
+            Write-Host "=== $suite ==="
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $suite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify-br08-installer-profiles.ps1 -NegativeControls
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & cmd.exe /c "installer\build-installer.bat validate"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

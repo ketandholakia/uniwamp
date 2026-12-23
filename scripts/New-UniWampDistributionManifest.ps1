@@ -545,6 +545,7 @@ if ($null -ne $payloadRelativeForBinding) {
     -Sha256 (Get-ManifestSha256File -Path $PayloadManifestPath))
 }
 
+$workspaceViolations = Get-ManifestWorkspaceViolations -RootPath $RootPath -Components $(if ($null -ne $inventory) { Get-ManifestProperty $inventory 'components' } else { $null })
 $releaseEligible = ($modeName -eq 'Release' -and $result.Errors.Count -eq 0 -and $result.Pendings.Count -eq 0)
 $document = [ordered]@{
   schemaVersion    = '1.0'
@@ -555,6 +556,7 @@ $document = [ordered]@{
   generationMode   = $modeName
   releaseEligible  = $releaseEligible
   testOnly         = ($modeName -eq 'SyntheticTest')
+  workspaceState   = $workspaceViolations.State
   upstreamBindings = $upstreamBindings
   finalArtifact    = $finalArtifact
   statistics       = [ordered]@{
