@@ -22,9 +22,9 @@ $RetiredMacros = @(
 )
 $ExpectedAppId = '{{B1E4A0B5-4D8E-4D2A-8D1B-9D7D2A77F3C1}'
 $ExpectedMutex = 'UniWamp_SingleInstance_Mutex'
-$ExpectedSemantic = '0.2.0-beta'
-$ExpectedDisplay = 'v0.2.0-beta'
-$ExpectedNumeric = '0.2.0.0'
+$ExpectedSemantic = '0.3.0-alpha'
+$ExpectedDisplay = 'v0.3.0-alpha'
+$ExpectedNumeric = '0.3.0.0'
 $ExpectedDefaultDir = '{userdocs}\UniWamp'
 
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
@@ -1717,7 +1717,7 @@ if ($NegativeControls) {
       Id = 'BR08B-NC05'; Description = 'T12 version identity mismatch';
       Mutate = {
         param($r)
-        Replace-FileText -Path (Join-Path $r 'installer\UniWamp.Version.issinc') -Old '#define UniWampSemanticVersion "0.2.0-beta"' -New '#define UniWampSemanticVersion "0.2.0-alpha"'
+        Replace-FileText -Path (Join-Path $r 'installer\UniWamp.Version.issinc') -Old '#define UniWampSemanticVersion "0.3.0-alpha"' -New '#define UniWampSemanticVersion "0.2.0-alpha"'
       };
       Check = { param($r) Test-T12 -Root $r }
     },
