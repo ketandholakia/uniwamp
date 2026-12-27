@@ -50,43 +50,20 @@ uses
 
 function TryHandleElevatedHostsSync: Boolean;
 var
-  TempHostsFile: string;
-  SystemRoot: string;
-  TargetHostsFile: string;
-  Bytes: TBytes;
-  Stream: TFileStream;
+  SystemDir: array[0..MAX_PATH] of Char;
+  TargetHostsFile, ErrorMessage: string;
 begin
   Result := False;
   if (ParamCount >= 2) and SameText(ParamStr(1), '--sync-hosts') then
   begin
     Result := True;
-    TempHostsFile := ParamStr(2);
-    SystemRoot := GetEnvironmentVariable('SystemRoot');
-    if SystemRoot = '' then
-      SystemRoot := 'C:\Windows';
-    TargetHostsFile := TPath.Combine(SystemRoot, 'System32\drivers\etc\hosts');
-    try
-      if not FileExists(TempHostsFile) then
-      begin
-        ExitCode := 1;
-        Exit;
-      end;
-      Bytes := TFile.ReadAllBytes(TempHostsFile);
-      if FileExists(TargetHostsFile) then
-        Stream := TFileStream.Create(TargetHostsFile, fmOpenReadWrite or fmShareDenyWrite)
-      else
-        Stream := TFileStream.Create(TargetHostsFile, fmCreate or fmShareDenyWrite);
-      try
-        Stream.Size := 0;
-        if Length(Bytes) > 0 then
-          Stream.WriteBuffer(Bytes[0], Length(Bytes));
-      finally
-        Stream.Free;
-      end;
+    ExitCode := 1;
+    // Ask Windows for the system directory; environment variables are caller-controlled.
+    if GetSystemDirectory(SystemDir, Length(SystemDir)) = 0 then
+      Exit;
+    TargetHostsFile := TPath.Combine(SystemDir, 'drivers\etc\hosts');
+    if ApplyStagedHostsBlock(ParamStr(2), TargetHostsFile, ErrorMessage) then
       ExitCode := 0;
-    except
-      ExitCode := 1;
-    end;
   end;
 end;
 

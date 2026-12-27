@@ -39,7 +39,7 @@ type
     FRestoreWriteOverride: THostsFileWriteProc;
     function ReadRawHosts(out Raw: string; out Exists: Boolean): Boolean;
     function TryWriteElevated(const Bytes: TBytes; out ErrorMessage: string): Boolean;
-    function AnalyzeManagedRegion(const Raw: string; out HadManagedBlock: Boolean;
+    class function AnalyzeManagedRegion(const Raw: string; out HadManagedBlock: Boolean;
       out ManagedBlock, Prefix, Suffix, Malformed: string): Boolean;
   public
     function HostsFilePath: string;
@@ -58,11 +58,21 @@ type
 
 function CanWriteHostsTarget(const HostsPath: string): Boolean;
 
+// Elevated side of --sync-hosts. The staged file is user-writable and therefore
+// untrusted: only its validated UniWamp managed block is applied to the target.
+// Everything outside the block comes from the target itself.
+function ApplyStagedHostsBlock(const StagedFile, TargetHostsFile: string;
+  out ErrorMessage: string): Boolean;
+
 implementation
+
+uses
+  Core.UniWamp.Security;
 
 const
   ManagedHostsBeginMarker = '# BEGIN UniWamp Managed Hosts';
   ManagedHostsEndMarker = '# END UniWamp Managed Hosts';
+  MaxStagedHostsBytes = 4 * 1024 * 1024;
 
 constructor THostsFileService.Create(const Paths: TAppPaths; Config: TUniWampConfig;
   const AHostsFilePathOverride: string);
@@ -136,6 +146,103 @@ begin
   begin
     CloseHandle(Handle);
     Result := True;
+  end;
+end;
+
+function IsSafeManagedBlock(const Block: string): Boolean;
+var
+  Line, Normalized, Ignored: string;
+  Tokens: TArray<string>;
+  I: Integer;
+begin
+  Result := False;
+  for Line in Block.Split([#13, #10], TStringSplitOptions.ExcludeEmpty) do
+  begin
+    if (Line = ManagedHostsBeginMarker) or (Line = ManagedHostsEndMarker) then
+      Continue;
+    Tokens := Line.Split([' ', #9], TStringSplitOptions.ExcludeEmpty);
+    if Length(Tokens) = 0 then
+      Continue;
+    if (Length(Tokens) < 2) or (Tokens[0] <> '127.0.0.1') then
+      Exit;
+    for I := 1 to High(Tokens) do
+      if not ValidateServerName(Tokens[I], Normalized, Ignored) or (Normalized <> Tokens[I]) then
+        Exit;
+  end;
+  Result := True;
+end;
+
+function ApplyStagedHostsBlock(const StagedFile, TargetHostsFile: string;
+  out ErrorMessage: string): Boolean;
+var
+  StagedBytes: TBytes;
+  Staged, Raw, Updated, Eol, Block, Prefix, Suffix, Malformed: string;
+  StagedBlock, Ignored1, Ignored2: string;
+  HadStagedBlock, HadBlock: Boolean;
+  BackupFile: string;
+begin
+  Result := False;
+  ErrorMessage := '';
+  try
+    if not FileExists(StagedFile) then
+    begin
+      ErrorMessage := 'Staged hosts file was not found.';
+      Exit;
+    end;
+    StagedBytes := TFile.ReadAllBytes(StagedFile);
+    if Length(StagedBytes) > MaxStagedHostsBytes then
+    begin
+      ErrorMessage := 'Staged hosts file is too large.';
+      Exit;
+    end;
+    Staged := BytesToBinaryString(StagedBytes);
+    if not THostsFileService.AnalyzeManagedRegion(Staged, HadStagedBlock, StagedBlock,
+      Ignored1, Ignored2, Malformed) or not HadStagedBlock or
+      not IsSafeManagedBlock(StagedBlock) then
+    begin
+      ErrorMessage := 'Staged hosts file does not contain a valid UniWamp managed block.';
+      Exit;
+    end;
+
+    Raw := '';
+    BackupFile := '';
+    if FileExists(TargetHostsFile) then
+    begin
+      Raw := BytesToBinaryString(TFile.ReadAllBytes(TargetHostsFile));
+      BackupFile := TargetHostsFile + '.uniwamp.bak';
+    end;
+    if (Length(Raw) >= 2) and
+       (((Raw[1] = #$FF) and (Raw[2] = #$FE)) or ((Raw[1] = #$FE) and (Raw[2] = #$FF))) then
+    begin
+      ErrorMessage := 'Hosts file uses UTF-16 encoding; no changes were written.';
+      Exit;
+    end;
+    if not THostsFileService.AnalyzeManagedRegion(Raw, HadBlock, Block, Prefix, Suffix, Malformed) then
+    begin
+      ErrorMessage := 'Hosts file has a malformed UniWamp managed block (' + Malformed + ').';
+      Exit;
+    end;
+
+    if HadBlock then
+      Updated := Prefix + StagedBlock + Suffix
+    else
+    begin
+      if (Pos(#13#10, Raw) = 0) and (Pos(#10, Raw) > 0) then
+        Eol := #10
+      else
+        Eol := #13#10;
+      Updated := Raw;
+      if (Updated <> '') and not CharInSet(Updated[Length(Updated)], [#10, #13]) then
+        Updated := Updated + Eol;
+      Updated := Updated + StagedBlock + Eol;
+    end;
+
+    if Updated <> Raw then
+      AtomicWriteBytesFile(TargetHostsFile, BinaryStringToBytes(Updated), BackupFile);
+    Result := True;
+  except
+    on E: Exception do
+      ErrorMessage := 'Hosts file update failed: ' + E.Message;
   end;
 end;
 
@@ -494,7 +601,7 @@ begin
   end;
 end;
 
-function THostsFileService.AnalyzeManagedRegion(const Raw: string;
+class function THostsFileService.AnalyzeManagedRegion(const Raw: string;
   out HadManagedBlock: Boolean; out ManagedBlock, Prefix, Suffix, Malformed: string): Boolean;
 var
   Index, LineStart, ContentEnd: Integer;

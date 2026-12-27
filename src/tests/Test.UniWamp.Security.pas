@@ -116,6 +116,24 @@ type
     [Test] procedure TestXmlWithQuotesAndApostrophesParsesSemantically;
   end;
 
+  [TestFixture]
+  TElevatedHostsAndTemplateTests = class
+  private
+    FDir: string;
+    FTarget: string;
+    FStaged: string;
+    function Apply: Boolean;
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure TestOnlyManagedBlockIsApplied;
+    [Test] procedure TestBlockIsAppendedWhenTargetHasNone;
+    [Test] procedure TestNonLoopbackLineIsRejected;
+    [Test] procedure TestStagedFileWithoutBlockIsRejected;
+    [Test] procedure TestFallbackTemplateUsesPhpModuleNamePlaceholder;
+    [Test] procedure TestHardcodedPhpModuleTemplateIsMigrated;
+  end;
+
 implementation
 
 uses
@@ -125,6 +143,7 @@ uses
   System.SysUtils,
   System.Zip,
   Core.UniWamp.HostsFileService,
+  Core.UniWamp.TemplateRenderer,
   Core.UniWamp.Security;
 
 type
@@ -1893,7 +1912,112 @@ begin
   end;
 end;
 
+const
+  HostsBegin = '# BEGIN UniWamp Managed Hosts';
+  HostsEnd = '# END UniWamp Managed Hosts';
+
+function ManagedBlockText(const Line: string): string;
+begin
+  Result := HostsBegin + #13#10 + Line + #13#10 + HostsEnd;
+end;
+
+function TemplatePaths(const Dir: string): TAppPaths;
+begin
+  Result := Default(TAppPaths);
+  Result.ApacheTemplateFile := TPath.Combine(Dir, 'httpd.conf.tpl');
+  Result.ApacheSslTemplateFile := TPath.Combine(Dir, 'httpd-ssl.conf.tpl');
+  Result.ApacheVHostsTemplateFile := TPath.Combine(Dir, 'httpd-vhosts.conf.tpl');
+  Result.VHostIndexTemplateFile := TPath.Combine(Dir, 'vhost-index.html.tpl');
+  Result.PhpTemplateFile := TPath.Combine(Dir, 'php.ini.tpl');
+  Result.MariaDbTemplateFile := TPath.Combine(Dir, 'mariadb.ini.tpl');
+end;
+
+procedure TElevatedHostsAndTemplateTests.Setup;
+begin
+  FDir := TPath.Combine(TPath.GetTempPath, 'uniwamp_elev_' + TPath.GetGUIDFileName);
+  TDirectory.CreateDirectory(FDir);
+  FTarget := TPath.Combine(FDir, 'hosts');
+  FStaged := TPath.Combine(FDir, 'staged.tmp');
+end;
+
+procedure TElevatedHostsAndTemplateTests.TearDown;
+begin
+  TDirectory.Delete(FDir, True);
+end;
+
+function TElevatedHostsAndTemplateTests.Apply: Boolean;
+var
+  ErrorMessage: string;
+begin
+  Result := ApplyStagedHostsBlock(FStaged, FTarget, ErrorMessage);
+end;
+
+procedure TElevatedHostsAndTemplateTests.TestOnlyManagedBlockIsApplied;
+var
+  Original: string;
+begin
+  Original := '10.0.0.1 keep' + #13#10 + ManagedBlockText('127.0.0.1 old.test') + #13#10 + '10.0.0.2 tail' + #13#10;
+  TFile.WriteAllText(FTarget, Original, TEncoding.ASCII);
+  TFile.WriteAllText(FStaged, '6.6.6.6 injected' + #13#10 +
+    ManagedBlockText('127.0.0.1 new.test alias.test') + #13#10, TEncoding.ASCII);
+  Assert.IsTrue(Apply);
+  Assert.AreEqual('10.0.0.1 keep' + #13#10 + ManagedBlockText('127.0.0.1 new.test alias.test') +
+    #13#10 + '10.0.0.2 tail' + #13#10, TFile.ReadAllText(FTarget, TEncoding.ASCII));
+  Assert.AreEqual(Original, TFile.ReadAllText(FTarget + '.uniwamp.bak', TEncoding.ASCII));
+end;
+
+procedure TElevatedHostsAndTemplateTests.TestBlockIsAppendedWhenTargetHasNone;
+begin
+  TFile.WriteAllText(FTarget, '10.0.0.1 keep', TEncoding.ASCII);
+  TFile.WriteAllText(FStaged, ManagedBlockText('127.0.0.1 site.test'), TEncoding.ASCII);
+  Assert.IsTrue(Apply);
+  Assert.AreEqual('10.0.0.1 keep' + #13#10 + ManagedBlockText('127.0.0.1 site.test') + #13#10,
+    TFile.ReadAllText(FTarget, TEncoding.ASCII));
+end;
+
+procedure TElevatedHostsAndTemplateTests.TestNonLoopbackLineIsRejected;
+begin
+  TFile.WriteAllText(FTarget, '10.0.0.1 keep', TEncoding.ASCII);
+  TFile.WriteAllText(FStaged, ManagedBlockText('6.6.6.6 bank.example'), TEncoding.ASCII);
+  Assert.IsFalse(Apply);
+  Assert.AreEqual('10.0.0.1 keep', TFile.ReadAllText(FTarget, TEncoding.ASCII));
+end;
+
+procedure TElevatedHostsAndTemplateTests.TestStagedFileWithoutBlockIsRejected;
+begin
+  TFile.WriteAllText(FTarget, '10.0.0.1 keep', TEncoding.ASCII);
+  TFile.WriteAllText(FStaged, '127.0.0.1 site.test', TEncoding.ASCII);
+  Assert.IsFalse(Apply);
+  Assert.AreEqual('10.0.0.1 keep', TFile.ReadAllText(FTarget, TEncoding.ASCII));
+end;
+
+procedure TElevatedHostsAndTemplateTests.TestFallbackTemplateUsesPhpModuleNamePlaceholder;
+var
+  Paths: TAppPaths;
+begin
+  Paths := TemplatePaths(FDir);
+  TTemplateRenderer.EnsureDefaultTemplates(Paths);
+  Assert.Contains(TFile.ReadAllText(Paths.ApacheTemplateFile),
+    'LoadModule {{PHP_MODULE_NAME}} "{{PHP_MODULE}}"');
+end;
+
+procedure TElevatedHostsAndTemplateTests.TestHardcodedPhpModuleTemplateIsMigrated;
+var
+  Paths: TAppPaths;
+  Text: string;
+begin
+  Paths := TemplatePaths(FDir);
+  TFile.WriteAllText(Paths.ApacheTemplateFile, '# custom line' + #13#10 +
+    'Listen 127.0.0.1:{{HTTP_PORT}}' + #13#10 + '{{APACHE_MODULE_LINES}}' + #13#10 +
+    'LoadModule php_module "{{PHP_MODULE}}"', TEncoding.ASCII);
+  TTemplateRenderer.EnsureDefaultTemplates(Paths);
+  Text := TFile.ReadAllText(Paths.ApacheTemplateFile);
+  Assert.Contains(Text, 'LoadModule {{PHP_MODULE_NAME}} "{{PHP_MODULE}}"');
+  Assert.Contains(Text, '# custom line', 'User edits must be preserved.');
+end;
+
 initialization
+  TDUnitX.RegisterTestFixture(TElevatedHostsAndTemplateTests);
   TDUnitX.RegisterTestFixture(TSecurityTests);
   TDUnitX.RegisterTestFixture(TFreeFileSyncSafetyTests);
 

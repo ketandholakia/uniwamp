@@ -52,7 +52,8 @@ uses
   System.Classes,
   System.Hash,
   System.IOUtils,
-  System.SysUtils;
+  System.SysUtils,
+  Core.UniWamp.PortableFiles;
 
 type
   TBytesArray = TArray<Byte>;
@@ -231,9 +232,10 @@ begin
   end;
   try
     EnsureDirectory(SecretDirectory);
-    TFile.WriteAllBytes(FileName, ProtectedBytes);
-    MarkerError := '';
-    WriteSecretInstallHash(Paths, MarkerError);
+    AtomicWriteBytesFile(FileName, ProtectedBytes, '');
+    // The secret is saved; a missing marker only weakens the moved-install hint.
+    if not WriteSecretInstallHash(Paths, MarkerError) then
+      OutputDebugString(PChar('UniWamp: secret install marker not written: ' + MarkerError));
     Result := True;
   except
     on E: Exception do
@@ -307,9 +309,10 @@ begin
   end;
   try
     EnsureDirectory(SecretDirectory);
-    TFile.WriteAllBytes(FileName, ProtectedBytes);
-    MarkerError := '';
-    WriteSecretInstallHash(Paths, MarkerError);
+    AtomicWriteBytesFile(FileName, ProtectedBytes, '');
+    // The secret is saved; a missing marker only weakens the moved-install hint.
+    if not WriteSecretInstallHash(Paths, MarkerError) then
+      OutputDebugString(PChar('UniWamp: secret install marker not written: ' + MarkerError));
     Result := True;
   except
     on E: Exception do

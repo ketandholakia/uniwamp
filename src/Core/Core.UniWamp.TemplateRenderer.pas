@@ -72,7 +72,7 @@ begin
     '  Require ip 127.0.0.1 ::1' + sLineBreak +
     '</Directory>' + sLineBreak +
     '{{APACHE_MODULE_LINES}}' + sLineBreak +
-    'LoadModule php_module "{{PHP_MODULE}}"' + sLineBreak +
+    'LoadModule {{PHP_MODULE_NAME}} "{{PHP_MODULE}}"' + sLineBreak +
     'AddType application/x-httpd-php .php' + sLineBreak +
     'PHPIniDir "{{GENERATED_DIR}}"' + sLineBreak +
     'ErrorLog "{{LOGS_DIR}}\apache-error.log"' + sLineBreak +
@@ -118,7 +118,12 @@ begin
     ApacheTemplateText := TFile.ReadAllText(Paths.ApacheTemplateFile, TEncoding.UTF8);
     if (Pos('{{APACHE_MODULE_LINES}}', ApacheTemplateText) = 0) or
        (Pos('Listen 127.0.0.1:{{HTTP_PORT}}', ApacheTemplateText) = 0) then
-      AtomicWriteUtf8NoBomFile(Paths.ApacheTemplateFile, DefaultApacheTemplate);
+      AtomicWriteUtf8NoBomFile(Paths.ApacheTemplateFile, DefaultApacheTemplate)
+    // Earlier fallback templates hardcoded the PHP 8 module name.
+    else if Pos('LoadModule php_module "{{PHP_MODULE}}"', ApacheTemplateText) > 0 then
+      AtomicWriteUtf8NoBomFile(Paths.ApacheTemplateFile,
+        StringReplace(StripUtf8Bom(ApacheTemplateText), 'LoadModule php_module "{{PHP_MODULE}}"',
+          'LoadModule {{PHP_MODULE_NAME}} "{{PHP_MODULE}}"', [rfReplaceAll]));
   end;
 
   if not FileExists(Paths.ApacheSslTemplateFile) then
