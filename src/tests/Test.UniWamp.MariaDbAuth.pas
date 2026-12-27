@@ -124,6 +124,11 @@ begin
   // A single quote in the password must be doubled for SQL.
   Assert.Contains(BuildAlterRootPasswordSql('o''brien'), '''o''''brien'';',
     'Single quotes in the password must be escaped.');
+
+  // Backslash is an escape character in MariaDB's default SQL mode and must be doubled.
+  Assert.AreEqual('ALTER USER ''root''@''localhost'' IDENTIFIED BY ''a\\b'';',
+    BuildAlterRootPasswordSql('a\b'),
+    'Backslashes in the password must be escaped.');
 end;
 
 procedure TMariaDbAuthTests.TestBuildMariaDbShutdownArgsUsesDefaultsFile;

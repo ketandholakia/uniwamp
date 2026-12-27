@@ -542,7 +542,7 @@ end;
 
 function TDefaultProcessBackend.FileExists(const FileName: string): Boolean;
 begin
-  Result := FileExists(FileName);
+  Result := System.SysUtils.FileExists(FileName);
 end;
 
 function TDefaultProcessBackend.ReadTextFile(const FileName: string): string;

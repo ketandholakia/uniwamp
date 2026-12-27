@@ -127,7 +127,7 @@ begin
   // PASSWORD() is deprecated in MariaDB; ALTER USER is the supported way to
   // change the root password from a client session.
   Result := 'ALTER USER ''root''@''localhost'' IDENTIFIED BY ''' +
-    StringReplace(NewPassword, '''', '''''', [rfReplaceAll]) + ''';';
+    EscapeSqlLiteral(NewPassword) + ''';';
 end;
 
 function BuildMariaDbShutdownArgs(const DefaultsFileName: string;

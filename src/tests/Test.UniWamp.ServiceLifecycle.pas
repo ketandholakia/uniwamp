@@ -50,6 +50,12 @@ type
     [Test] procedure TestLifecycleStateTransitions;
   end;
 
+  [TestFixture]
+  TProcessBackendFileExistsTests = class
+  public
+    [Test] procedure TestReportsExistingAndMissingFiles;
+  end;
+
 implementation
 
 uses
@@ -737,8 +743,27 @@ begin
   Assert.AreEqual('ready', LifecycleStateToText(lsReady), 'State text mismatch.');
 end;
 
+procedure TProcessBackendFileExistsTests.TestReportsExistingAndMissingFiles;
+var
+  Backend: IProcessBackend;
+  FileName: string;
+begin
+  // Regression: the default backend once called itself and overflowed the stack.
+  FileName := TPath.Combine(TPath.GetTempPath,
+    'uniwamp_fileexists_' + IntToStr(GetTickCount) + '.tmp');
+  TFile.WriteAllText(FileName, 'x');
+  try
+    Backend := CreateDefaultProcessBackend;
+    Assert.IsTrue(Backend.FileExists(FileName), 'Existing file must be reported.');
+    Assert.IsFalse(Backend.FileExists(FileName + '.missing'), 'Missing file must not be reported.');
+  finally
+    TFile.Delete(FileName);
+  end;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TBR04ShutdownTests);
   TDUnitX.RegisterTestFixture(TBR04GateTests);
+  TDUnitX.RegisterTestFixture(TProcessBackendFileExistsTests);
 
 end.
