@@ -107,3 +107,23 @@ Desktop.ini
 # (authoritative schemas and dependency inventory stay tracked)
 # ============================================================
 installer/integrity/staging/
+
+# Local workspace / agent files (untracked)
+.agents/
+.commandcode/
+.openclaw/
+.openclaw-attachments/
+AGENTS.md
+HEARTBEAT.md
+IDENTITY.md
+SOUL.md
+TOOLS.md
+USER.md
+MARIADB_RECOVERY_PLAN.md
+PORTABILITY_AUDIT.md
+PORTABILITY_RC_VALIDATION.md
+PORTABILITY_REMEDIATION_ITEM_AB_REPORT.md
+PORTABILITY_REMEDIATION_VERIFICATION.md
+config/uniwamp.json.bak-cssfix
+src/src.zip
+src/tmpbuild/
