@@ -284,9 +284,9 @@ type
     FBackgroundOpsDone: TEvent;
     FActiveBackgroundOperations: Integer;
     FPendingUiUpdates: Integer;
+    FPortCheckInFlight: Boolean;
     function EnsureRecoveryClear: Boolean;
     procedure RunStartupRecovery;
-    FPortCheckInFlight: Boolean;
     function BeginBackgroundOperation: Boolean;
     procedure EndBackgroundOperation;
     procedure StartBackgroundThread(const Work: TProc);
