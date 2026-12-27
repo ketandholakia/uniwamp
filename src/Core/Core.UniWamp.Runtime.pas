@@ -14,7 +14,6 @@ uses
   Core.UniWamp.PhpSwitchTransaction,
   Core.UniWamp.ServiceLifecycle,
   Core.UniWamp.Types,
-  Core.UniWamp.Interfaces,
   Core.UniWamp.Paths;
 
 function ChoosePreferredTerminalExecutable(const CmderPath, WindowsTerminalPath: string): string;
@@ -22,7 +21,9 @@ function DescribeTerminalLaunchMode(const TerminalExecutable: string): string;
 
 type
 
-  TUniWampRuntime = class(TInterfacedObject, IRuntime)
+  // Plain object on purpose: the manager callbacks below capture Self, which
+  // would form a reference cycle through TInterfacedObject refcounting.
+  TUniWampRuntime = class(TObject)
   private
     FPaths: TAppPaths;
     FConfig: TUniWampConfig;
@@ -141,6 +142,7 @@ uses
   Core.UniWamp.HostsFileService,
   Core.UniWamp.PackageManager,
   Core.UniWamp.Secrets,
+  Core.UniWamp.AtomicFile,
   Core.UniWamp.Diagnostics;
 
 
@@ -1632,7 +1634,9 @@ begin
     EnsureDirectory(ProfileDir);
     TargetCmd := TPath.Combine(ProfileDir, 'uniwamp_env.cmd');
     ProfileText := TFile.ReadAllText(FPaths.EnvBatFile, TEncoding.UTF8);
-    TFile.WriteAllText(TargetCmd, ProfileText, TEncoding.ASCII);
+    if not StartsText('@chcp ', TrimLeft(ProfileText)) then
+      ProfileText := '@chcp 65001 >nul' + sLineBreak + ProfileText;
+    TFile.WriteAllText(TargetCmd, ProfileText, UTF8NoBom);
 
     Result.Success := ShellExecuteInWorkingDir(TerminalExe, '/START ' + QuoteForCmd(WorkingDir), '');
     if Result.Success then

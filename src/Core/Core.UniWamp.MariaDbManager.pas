@@ -455,7 +455,9 @@ begin
   StartResult := TProcessManager.StartDetached(
     MariaDbExe,
     '--defaults-file="' + FPaths.MariaDbIniFile + '" --console',
-    FPaths.MariaDbBinDir);
+    FPaths.MariaDbBinDir,
+    '',
+    True);
 
   Result.Success := StartResult.Success;
   if StartResult.Success then
@@ -617,7 +619,7 @@ begin
     Arguments := '--protocol=tcp --host=127.0.0.1 --port=' + FConfig.DatabasePort.ToString +
       ' --user=root';
     Arguments := PrependDefaultsExtraFileArg(DefaultsFileName, Arguments);
-    Sql := 'SET PASSWORD = PASSWORD(''' + StringReplace(NewPassword, '''', '''''', [rfReplaceAll]) + ''');';
+    Sql := BuildAlterRootPasswordSql(NewPassword);
     Session := TProcessManager.StartInteractive(MysqlClientExePath, Arguments, FPaths.MariaDbBinDir, nil, StartError);
     if not Assigned(Session) then
     begin

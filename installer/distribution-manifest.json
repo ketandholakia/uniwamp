@@ -1,25 +1,25 @@
 ﻿{
     "schemaVersion":  1,
     "repository":  "https://github.com/ketandholakia/uniwamp",
-    "releaseVersion":  "v0.2.0-alpha",
+    "releaseVersion":  "v0.3.0-alpha",
     "app":  {
                 "name":  "UniWamp",
-                "version":  "0.2.0.0",
-                "displayVersion":  "v0.2.0-alpha",
+                "version":  "0.3.0.0",
+                "displayVersion":  "v0.3.0-alpha",
                 "sourcePath":  "src\\tmpbuild\\bin\\UniWamp.exe",
                 "targetPath":  "{app}\\UniWamp.exe",
-                "sha256":  "f22895bd0acb0f1286e2574e6dc3b3b52bae2afcb19251812bcbbeeb2e3d2e84"
+                "sha256":  "ba53013808dfb39adb39c5096d035a858741b1beed12fb617075b25b066a351f"
             },
     "components":  [
                        {
                            "name":  "UniWamp",
-                           "version":  "v0.2.0-alpha",
+                           "version":  "v0.3.0-alpha",
                            "sourceUrl":  "https://github.com/ketandholakia/uniwamp",
                            "license":  "MIT",
                            "sourcePath":  "src\\tmpbuild\\bin\\UniWamp.exe",
                            "targetPath":  "{app}\\UniWamp.exe",
                            "primaryArtifact":  "src\\tmpbuild\\bin\\UniWamp.exe",
-                           "sha256":  "f22895bd0acb0f1286e2574e6dc3b3b52bae2afcb19251812bcbbeeb2e3d2e84"
+                           "sha256":  "ba53013808dfb39adb39c5096d035a858741b1beed12fb617075b25b066a351f"
                        },
                        {
                            "name":  "Apache HTTP Server",

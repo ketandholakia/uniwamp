@@ -27,6 +27,12 @@ type
 
     [Test]
     procedure TestGeneratePhpConfig;
+    [Test]
+    procedure TestGeneratedPhpIniHasNoUtf8Bom;
+    [Test]
+    procedure TestGeneratedMariaDbIniIsUtf8WithoutBom;
+    [Test]
+    procedure TestMakePortableRelativePath;
   end;
 
   { BR03-R1 configuration lifecycle and migration qualification tests. }
@@ -131,7 +137,13 @@ uses
   System.Classes,
   System.Math,
   Core.UniWamp.Secrets,
-  Core.UniWamp.TemplateRenderer;
+  Core.UniWamp.TemplateRenderer,
+  Core.UniWamp.AtomicFile;
+
+function HasUtf8Bom(const Bytes: TBytes): Boolean;
+begin
+  Result := (Length(Bytes) >= 3) and (Bytes[0] = $EF) and (Bytes[1] = $BB) and (Bytes[2] = $BF);
+end;
 
 procedure TConfigGeneratorTests.Setup;
 var
@@ -2058,11 +2070,14 @@ begin
   JsonText := BR03ConfigJson(FPaths, CurrentConfigSchemaVersion);
   BR03WriteFile(FPaths.AppConfigFile, JsonText);
   Before := BR03ReadFile(FPaths.AppConfigFile);
+  // Protected data lives under LOCALAPPDATA; the install marker lives in the
+  // portable config directory (see Core.UniWamp.Secrets).
   SecretDir := TPath.Combine(GetEnvironmentVariable('LOCALAPPDATA'), 'UniWamp\secrets');
   TDirectory.CreateDirectory(SecretDir);
+  TDirectory.CreateDirectory(TPath.Combine(FPaths.ConfigDir, 'secrets'));
   RootHash := THashSHA2.GetHashString(LowerCase(ExpandFileName(FPaths.AppRoot)));
   DataFile := TPath.Combine(SecretDir, RootHash + '.dat');
-  MarkerFile := TPath.Combine(SecretDir, 'install.hash');
+  MarkerFile := TPath.Combine(TPath.Combine(FPaths.ConfigDir, 'secrets'), 'install.hash');
   SecretBytes := TBytes.Create($00, $01, $02, $03, $04, $05);
   TFile.WriteAllBytes(DataFile, SecretBytes);
   TFile.WriteAllText(MarkerFile, RootHash, TEncoding.ASCII);
@@ -2098,7 +2113,8 @@ begin
     BR03JsonEscape('C:\OldUniWamp\www\app') +
     '","enableSsl":false,"sslCertFile":"","sslKeyFile":""}]', [rfReplaceAll]);
   BR03WriteFile(FPaths.AppConfigFile, JsonText);
-  SecretDir := TPath.Combine(GetEnvironmentVariable('LOCALAPPDATA'), 'UniWamp\secrets');
+  // The install marker lives in the portable config directory (origin/main).
+  SecretDir := TPath.Combine(FPaths.ConfigDir, 'secrets');
   TDirectory.CreateDirectory(SecretDir);
   MarkerFile := TPath.Combine(SecretDir, 'install.hash');
   TFile.WriteAllText(MarkerFile, 'old-installation-hash', TEncoding.ASCII);
@@ -2185,7 +2201,6 @@ begin
   Result.WwwDir := TPath.Combine(Root, 'www');
   Result.VHostsDir := Result.WwwDir;
   Result.SslDir := TPath.Combine(Root, 'ssl');
-  Result.StateFile := TPath.Combine(Result.ConfigDir, 'state.json');
   Result.AppConfigFile := TPath.Combine(Result.ConfigDir, 'uniwamp.json');
   Result.MariaDbIniFile := TPath.Combine(Result.GeneratedConfigDir, 'mariadb.ini');
   Result.ActivePhpIniFile := TPath.Combine(Result.GeneratedConfigDir, 'php.ini');
@@ -2858,6 +2873,70 @@ begin
   finally
     BR07DeleteTree(ParentDir);
   end;
+end;
+
+procedure TConfigGeneratorTests.TestGeneratedPhpIniHasNoUtf8Bom;
+var
+  Bytes: TBytes;
+begin
+  FConfigGenerator.GeneratePhpConfig('C:\php');
+
+  Assert.IsTrue(FileExists(FPaths.ActivePhpIniFile), 'php.ini should be generated');
+  Bytes := TFile.ReadAllBytes(FPaths.ActivePhpIniFile);
+  Assert.IsFalse(HasUtf8Bom(Bytes),
+    'Generated php.ini must not start with a UTF-8 BOM.');
+end;
+
+procedure TConfigGeneratorTests.TestGeneratedMariaDbIniIsUtf8WithoutBom;
+var
+  TemplateFile: string;
+  Bytes: TBytes;
+  Utf8Text: string;
+  Generator: TConfigurationGenerator;
+begin
+  TemplateFile := TPath.Combine(FPaths.TemplatesDir, 'mariadb.ini.tpl');
+  TFile.WriteAllText(TemplateFile,
+    'basedir={{MARIADB_DIR}}' + sLineBreak + 'tmpdir={{TMP_DIR}}', TEncoding.UTF8);
+  FPaths.MariaDbTemplateFile := TemplateFile;
+  FPaths.MariaDbIniFile := TPath.Combine(FPaths.GeneratedConfigDir, 'mariadb.ini');
+  FPaths.MariaDbDir := TPath.Combine(FPaths.AppRoot, 'runtime', 'mariadb');
+
+  // TConfigurationGenerator copies TAppPaths by value, so build it after the
+  // MariaDB paths above have been filled in.
+  Generator := TConfigurationGenerator.Create(FPaths, FConfig);
+  try
+    Generator.GenerateMariaDbConfig;
+
+    Assert.IsTrue(FileExists(FPaths.MariaDbIniFile), 'mariadb.ini should be generated');
+    Bytes := TFile.ReadAllBytes(FPaths.MariaDbIniFile);
+    Assert.IsFalse(HasUtf8Bom(Bytes),
+      'Generated mariadb.ini must not start with a UTF-8 BOM.');
+  finally
+    Generator.Free;
+  end;
+
+  // Non-ASCII install path characters must be written as UTF-8 instead of
+  // being destroyed by an ASCII-encoded '?'.
+  FPaths.MariaDbDir := TPath.Combine(FPaths.AppRoot, 'runtim' + Chr(233));
+  Generator := TConfigurationGenerator.Create(FPaths, FConfig);
+  try
+    Generator.GenerateMariaDbConfig;
+    Utf8Text := TEncoding.UTF8.GetString(TFile.ReadAllBytes(FPaths.MariaDbIniFile));
+    Assert.Contains(Utf8Text, 'runtim' + Chr(233),
+      'Non-ASCII install path characters must be preserved as UTF-8.');
+  finally
+    Generator.Free;
+  end;
+end;
+
+procedure TConfigGeneratorTests.TestMakePortableRelativePath;
+begin
+  Assert.AreEqual('www\site',
+    MakePortableRelativePath('C:\UniWamp\www\site', 'C:\UniWamp'));
+  Assert.AreEqual('.',
+    MakePortableRelativePath('C:\UniWamp', 'C:\UniWamp'));
+  Assert.AreEqual('D:\Projects\site',
+    MakePortableRelativePath('D:\Projects\site', 'C:\UniWamp'));
 end;
 
 initialization

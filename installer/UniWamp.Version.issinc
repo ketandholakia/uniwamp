@@ -1,5 +1,5 @@
 ; Authoritative UniWamp release identity (BR08-B D01).
 ; Numeric Windows version stays four-part for file-version compatibility.
-#define UniWampSemanticVersion "0.2.0-beta"
-#define UniWampDisplayVersion "v0.2.0-beta"
-#define UniWampNumericVersion "0.2.0.0"
+#define UniWampSemanticVersion "0.3.0-alpha"
+#define UniWampDisplayVersion "v0.3.0-alpha"
+#define UniWampNumericVersion "0.3.0.0"

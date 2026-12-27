@@ -30,10 +30,9 @@ type
     FPaths: TAppPaths;
     FExecuted: Boolean;
     FSuccess: Boolean;
-    FFinished: Boolean;
-    FShuttingDown: Boolean;
+    FStopping: Boolean;
+    FLifetimeToken: ILifetimeToken;
     FShutdownThread: TThread;
-    FUiUpdateQueueThread: TThread;
     HeaderPanel: TPanel;
     StatusPanel: TPanel;
     DetailsMemo: TMemo;
@@ -42,8 +41,6 @@ type
     procedure AppendActivityLog(const Text: string);
     procedure FormShow(Sender: TObject);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
-    procedure QueueUiStep(const Text: string; const Position: Integer;
-      const AppendLog: Boolean);
     procedure RunShutdown;
     procedure WmRunShutdown(var Message: TMessage); message WM_RUN_SHUTDOWN;
   public
@@ -115,11 +112,7 @@ begin
   DetailsMemo.ReadOnly := True;
   DetailsMemo.ScrollBars := ssVertical;
   DetailsMemo.WordWrap := True;
-
-  FUiUpdateQueueThread := TThread.CreateAnonymousThread(
-    procedure
-    begin
-    end);
+  FLifetimeToken := TLifetimeToken.Create;
 
   OnShow := FormShow;
   OnCloseQuery := FormCloseQuery;
@@ -127,16 +120,20 @@ end;
 
 destructor TShutdownProgressForm.Destroy;
 begin
-  FShuttingDown := True;
+  if Assigned(FLifetimeToken) then
+    FLifetimeToken.Invalidate;
   if Assigned(FShutdownThread) then
   begin
     FShutdownThread.WaitFor;
     FShutdownThread.Free;
     FShutdownThread := nil;
   end;
-  TThread.RemoveQueuedEvents(FUiUpdateQueueThread);
-  FUiUpdateQueueThread.Free;
   inherited;
+end;
+
+procedure TShutdownProgressForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := not FStopping;
 end;
 
 class function TShutdownProgressForm.ExecuteShutdown(AOwner: TComponent;
@@ -183,98 +180,112 @@ begin
   PostMessage(Handle, WM_RUN_SHUTDOWN, 0, 0);
 end;
 
-procedure TShutdownProgressForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
-begin
-  CanClose := FFinished;
-end;
-
-procedure TShutdownProgressForm.QueueUiStep(const Text: string;
-  const Position: Integer; const AppendLog: Boolean);
-begin
-  TThread.Queue(FUiUpdateQueueThread,
-    procedure
-    begin
-      if FShuttingDown then
-        Exit;
-      ProgressBar.Position := Position;
-      AddMessage(Text);
-      if AppendLog then
-        AppendActivityLog('Shutdown cleanup: ' + Text);
-    end);
-end;
-
 procedure TShutdownProgressForm.WmRunShutdown(var Message: TMessage);
 begin
   RunShutdown;
 end;
 
 procedure TShutdownProgressForm.RunShutdown;
+var
+  Token: ILifetimeToken;
+  NeedMariaDbStop: Boolean;
+  NeedApacheStop: Boolean;
 begin
+  FStopping := True;
   FSuccess := True;
-  FFinished := False;
+  Token := FLifetimeToken;
   ProgressBar.Position := 15;
   AddMessage('Shutdown sequence started.');
+
+  NeedMariaDbStop := FConfig.MariaDbRunning or TProcessManager.IsRunning(FConfig.MariaDbPid);
+  NeedApacheStop := FConfig.ApacheRunning or TProcessManager.IsRunning(FConfig.ApachePid);
 
   FShutdownThread := TThread.CreateAnonymousThread(
     procedure
     var
-      AllOk: Boolean;
-      StopResult: TRuntimeActionResult;
+      OverallSuccess: Boolean;
+      MariaResult: TRuntimeActionResult;
+      ApacheResult: TRuntimeActionResult;
     begin
-      AllOk := True;
+      OverallSuccess := True;
       try
-        if FConfig.MariaDbRunning or TProcessManager.IsRunning(FConfig.MariaDbPid) then
+        if NeedMariaDbStop then
         begin
-          QueueUiStep('Stopping MariaDB service...', 20, False);
-          try
-            StopResult := FRuntime.StopMariaDb;
-          except
-            on E: Exception do
+          TThread.Queue(nil,
+            procedure
             begin
-              StopResult.Success := False;
-              StopResult.Message := 'MariaDB stop error: ' + E.Message;
-            end;
-          end;
-          AllOk := AllOk and StopResult.Success;
-          QueueUiStep(StopResult.Message, 45, True);
+              if Token.IsAlive then
+                AddMessage('Stopping MariaDB service...');
+            end);
+          MariaResult := FRuntime.StopMariaDb;
+          OverallSuccess := OverallSuccess and MariaResult.Success;
+          TThread.Queue(nil,
+            procedure
+            begin
+              if not Token.IsAlive then Exit;
+              ProgressBar.Position := 45;
+              AddMessage(MariaResult.Message);
+              AppendActivityLog('Shutdown cleanup: ' + MariaResult.Message);
+            end);
         end
         else
-          QueueUiStep('MariaDB is already stopped.', 45, False);
+          TThread.Queue(nil,
+            procedure
+            begin
+              if not Token.IsAlive then Exit;
+              ProgressBar.Position := 45;
+              AddMessage('MariaDB is already stopped.');
+            end);
 
-        if FConfig.ApacheRunning or TProcessManager.IsRunning(FConfig.ApachePid) then
+        if NeedApacheStop then
         begin
-          QueueUiStep('Stopping Apache service...', 50, False);
-          try
-            StopResult := FRuntime.StopApache;
-          except
-            on E: Exception do
+          TThread.Queue(nil,
+            procedure
             begin
-              StopResult.Success := False;
-              StopResult.Message := 'Apache stop error: ' + E.Message;
-            end;
-          end;
-          AllOk := AllOk and StopResult.Success;
-          QueueUiStep(StopResult.Message, 80, True);
-          QueueUiStep('PHP runtime unloaded with Apache shutdown.', 80, False);
+              if Token.IsAlive then
+                AddMessage('Stopping Apache service...');
+            end);
+          ApacheResult := FRuntime.StopApache;
+          OverallSuccess := OverallSuccess and ApacheResult.Success;
+          TThread.Queue(nil,
+            procedure
+            begin
+              if not Token.IsAlive then Exit;
+              ProgressBar.Position := 80;
+              AddMessage(ApacheResult.Message);
+              AddMessage('PHP runtime unloaded with Apache shutdown.');
+              AppendActivityLog('Shutdown cleanup: ' + ApacheResult.Message);
+            end);
         end
         else
-          QueueUiStep('Apache is already stopped. PHP runtime is not active.', 80, False);
+          TThread.Queue(nil,
+            procedure
+            begin
+              if not Token.IsAlive then Exit;
+              ProgressBar.Position := 80;
+              AddMessage('Apache is already stopped. PHP runtime is not active.');
+            end);
       except
         on E: Exception do
         begin
-          AllOk := False;
-          QueueUiStep('Shutdown cleanup exception: ' + E.Message, 50, False);
+          OverallSuccess := False;
+          var ErrMsg := E.Message;
+          TThread.Queue(nil,
+            procedure
+            begin
+              if Token.IsAlive then
+                AddMessage('Shutdown error: ' + ErrMsg);
+            end);
         end;
       end;
 
-      TThread.Queue(FUiUpdateQueueThread,
+      TThread.Queue(nil,
         procedure
         begin
-          if FShuttingDown then
-            Exit;
-          FSuccess := AllOk;
-          FFinished := True;
-          if AllOk then
+          if not Token.IsAlive then Exit;
+          FSuccess := OverallSuccess;
+          FStopping := False;
+          if FSuccess then
           begin
             AddMessage('Shutdown cleanup completed. Closing application.');
             ProgressBar.Position := ProgressBar.Max;

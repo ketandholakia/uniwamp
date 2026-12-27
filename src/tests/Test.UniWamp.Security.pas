@@ -23,11 +23,19 @@ type
     [Test]
     procedure TestExtractZipSafelyRejectsTraversalEntry;
     [Test]
+    procedure TestValidateProfileNameAcceptsPlainNames;
+    [Test]
+    procedure TestValidateProfileNameRejectsTraversalAndMarkup;
+    [Test]
     procedure TestValidateZipArchiveStructureRejectsTraversalEntry;
     [Test]
     procedure TestValidateZipArchiveStructureRejectsDuplicateEntry;
     [Test]
     procedure TestValidateZipArchiveStructureRejectsOversizedEntry;
+    [Test]
+    procedure TestValidateServerNameRejectsTrailingAndDoubleDots;
+    [Test]
+    procedure TestCanWriteHostsTarget;
   end;
 
   TRecordingFreeFileSyncService = class(TFreeFileSyncService)
@@ -116,6 +124,7 @@ uses
   System.NetEncoding,
   System.SysUtils,
   System.Zip,
+  Core.UniWamp.HostsFileService,
   Core.UniWamp.Security;
 
 type
@@ -513,6 +522,32 @@ begin
     if TDirectory.Exists(RootDir) then
       TDirectory.Delete(RootDir, True);
   end;
+end;
+
+procedure TSecurityTests.TestValidateProfileNameAcceptsPlainNames;
+var
+  NormalizedValue: string;
+  ErrorMessage: string;
+begin
+  Assert.IsTrue(ValidateProfileName('My Sync', NormalizedValue, ErrorMessage), ErrorMessage);
+  Assert.AreEqual('My Sync', NormalizedValue);
+  Assert.IsTrue(ValidateProfileName('  sync-01  ', NormalizedValue, ErrorMessage), ErrorMessage);
+  Assert.AreEqual('sync-01', NormalizedValue);
+end;
+
+procedure TSecurityTests.TestValidateProfileNameRejectsTraversalAndMarkup;
+var
+  NormalizedValue: string;
+  ErrorMessage: string;
+begin
+  Assert.IsFalse(ValidateProfileName('..\..\evil', NormalizedValue, ErrorMessage));
+  Assert.IsFalse(ValidateProfileName('..', NormalizedValue, ErrorMessage));
+  Assert.IsFalse(ValidateProfileName('.', NormalizedValue, ErrorMessage));
+  Assert.IsFalse(ValidateProfileName('', NormalizedValue, ErrorMessage));
+  Assert.IsFalse(ValidateProfileName('a<b>profile', NormalizedValue, ErrorMessage),
+    'Markup characters must be rejected so profile names cannot inject XML.');
+  Assert.IsFalse(ValidateProfileName('x:y', NormalizedValue, ErrorMessage));
+  Assert.IsFalse(ValidateProfileName('site/../../etc', NormalizedValue, ErrorMessage));
 end;
 
 procedure TSecurityTests.TestValidateZipArchiveStructureRejectsTraversalEntry;
@@ -1823,6 +1858,38 @@ begin
     Assert.AreEqual(ExcludeValue,
       XmlTextAtPath(Paths, Texts, 'FreeFileSync/Filter/Exclude/Item[2]'),
       LabelText + ': quoted exclude pattern must round-trip semantically');
+  end;
+end;
+
+procedure TSecurityTests.TestValidateServerNameRejectsTrailingAndDoubleDots;
+var
+  Normalized: string;
+  ErrorMessage: string;
+begin
+  Assert.IsFalse(ValidateServerName('site.', Normalized, ErrorMessage), 'Trailing dot must be rejected.');
+  Assert.IsFalse(ValidateServerName('.site', Normalized, ErrorMessage), 'Leading dot must be rejected.');
+  Assert.IsFalse(ValidateServerName('a..b', Normalized, ErrorMessage), 'Double dot must be rejected.');
+  Assert.IsTrue(ValidateServerName('site.local', Normalized, ErrorMessage), 'Valid hostname must pass.');
+  Assert.IsTrue(ValidateServerName('localhost', Normalized, ErrorMessage), 'localhost must pass.');
+  Assert.IsTrue(ValidateServerName('127.0.0.1', Normalized, ErrorMessage), 'IPv4 must pass.');
+end;
+
+procedure TSecurityTests.TestCanWriteHostsTarget;
+var
+  RootDir: string;
+  WritableFile: string;
+begin
+  RootDir := CreateTempRoot('hosts-writable');
+  try
+    WritableFile := TPath.Combine(RootDir, 'hosts');
+    TFile.WriteAllText(WritableFile, '127.0.0.1 localhost' + sLineBreak, TEncoding.ASCII);
+    Assert.IsTrue(CanWriteHostsTarget(WritableFile),
+      'CanWriteHostsTarget should return True for a writable temp file.');
+    Assert.IsTrue(CanWriteHostsTarget(TPath.Combine(RootDir, 'hosts-missing')),
+      'CanWriteHostsTarget should return True when parent directory is writable.');
+  finally
+    if TDirectory.Exists(RootDir) then
+      TDirectory.Delete(RootDir, True);
   end;
 end;
 

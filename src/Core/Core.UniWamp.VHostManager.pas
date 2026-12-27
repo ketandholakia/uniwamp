@@ -27,6 +27,9 @@ type
     FConfig: TUniWampConfig;
     FHostsFilePathOverride: string;
     FCertificateGenerator: TVHostCertificateProc;
+    // Server aliases of the vhost currently being saved; they become SAN entries
+    // of its generated certificate. Set only around a transaction run.
+    FPendingCertAliases: string;
     FConfigPersister: TVHostStageProc;
     FApacheConfigGenerator: TVHostStageProc;
     FApacheIsRunning: TVHostBooleanFunc;
@@ -52,6 +55,8 @@ type
     function DeleteVHost(const ServerName: string): TRuntimeActionResult;
     function GenerateSslCertificate: TRuntimeActionResult;
     function GenerateSslCertificateFor(const CommonName, CertFile, KeyFile: string): TRuntimeActionResult;
+    function GenerateSslCertificateForWithAliases(const CommonName, ExtraDnsNames,
+      CertFile, KeyFile: string): TRuntimeActionResult;
     function RefreshVHostSslCertificate(const ServerName: string): TRuntimeActionResult;
     function EnsureDefaultSslCertificate(out ErrorMessage: string): Boolean;
     property CertificateGenerator: TVHostCertificateProc read FCertificateGenerator write FCertificateGenerator;
@@ -133,7 +138,7 @@ function TVHostManager.CertificateGeneratorAdapter(const CommonName, CertFile,
 var
   ResultInfo: TRuntimeActionResult;
 begin
-  ResultInfo := GenerateSslCertificateFor(CommonName, CertFile, KeyFile);
+  ResultInfo := GenerateSslCertificateForWithAliases(CommonName, FPendingCertAliases, CertFile, KeyFile);
   Result := ResultInfo.Success;
   ErrorMessage := ResultInfo.Message;
 end;
@@ -213,9 +218,11 @@ begin
   end;
 
   Transaction := BuildTransaction;
+  FPendingCertAliases := NormalizedAliases;
   try
     Transaction.Run(vhoAdd, Default(TVHostEntry), Entry, EnableSsl, '', ManagedSslDir, Outcome);
   finally
+    FPendingCertAliases := '';
     Transaction.Free;
   end;
   Result.Success := Outcome.Success;
@@ -315,10 +322,12 @@ begin
   end;
 
   Transaction := BuildTransaction;
+  FPendingCertAliases := NormalizedAliases;
   try
     Transaction.Run(vhoUpdate, OldEntry, NewEntry, GenerateCertificate,
       OldManagedSslDir, NewManagedSslDir, Outcome);
   finally
+    FPendingCertAliases := '';
     Transaction.Free;
   end;
   Result.Success := Outcome.Success;
@@ -370,8 +379,16 @@ end;
 
 function TVHostManager.GenerateSslCertificateFor(const CommonName, CertFile,
   KeyFile: string): TRuntimeActionResult;
+begin
+  Result := GenerateSslCertificateForWithAliases(CommonName, '', CertFile, KeyFile);
+end;
+
+function TVHostManager.GenerateSslCertificateForWithAliases(const CommonName, ExtraDnsNames,
+  CertFile, KeyFile: string): TRuntimeActionResult;
 var
   OpenSslExe: string;
+  OpenSslConf: string;
+  OpenSslArgs: string;
   CommandOutput: string;
   OpenSslSucceeded: Boolean;
   CertDir: string;
@@ -379,6 +396,12 @@ var
   MkcertInstallOutput: string;
   MkcertError: string;
   OpenSslError: string;
+  SanList: TStringList;
+  AliasParts: TStringList;
+  I: Integer;
+  Item: string;
+  SanDnsArgs: string;
+  OpenSslSan: string;
   CertExisted: Boolean;
   KeyExisted: Boolean;
   CertPrior: TBytes;
@@ -433,6 +456,42 @@ begin
   MkcertError := '';
   OpenSslError := '';
   PreserveError := '';
+  SanList := TStringList.Create;
+  AliasParts := TStringList.Create;
+  try
+  SanList.Duplicates := dupIgnore;
+  SanList.Add(Trim(CommonName));
+  if Trim(ExtraDnsNames) <> '' then
+  begin
+    AliasParts.StrictDelimiter := True;
+    AliasParts.Delimiter := ' ';
+    AliasParts.DelimitedText := StringReplace(Trim(ExtraDnsNames), ',', ' ', [rfReplaceAll]);
+    for I := 0 to AliasParts.Count - 1 do
+    begin
+      Item := Trim(AliasParts[I]);
+      if (Item <> '') and (SanList.IndexOf(Item) < 0) then
+        SanList.Add(Item);
+    end;
+  end;
+  SanDnsArgs := '';
+  OpenSslSan := '';
+  for I := 0 to SanList.Count - 1 do
+  begin
+    SanDnsArgs := SanDnsArgs + ' "' + SanList[I] + '"';
+    if OpenSslSan <> '' then
+      OpenSslSan := OpenSslSan + ',';
+    if (Pos('.', SanList[I]) > 0) and CharInSet(SanList[I][1], ['0'..'9']) then
+      OpenSslSan := OpenSslSan + 'IP:' + SanList[I]
+    else
+      OpenSslSan := OpenSslSan + 'DNS:' + SanList[I];
+  end;
+  if SanList.IndexOf('127.0.0.1') < 0 then
+  begin
+    SanDnsArgs := SanDnsArgs + ' 127.0.0.1';
+    OpenSslSan := OpenSslSan + ',IP:127.0.0.1';
+  end;
+  SanDnsArgs := SanDnsArgs + ' ::1';
+  OpenSslSan := OpenSslSan + ',IP:::1';
   CertExisted := FileExists(CertFile);
   if CertExisted then
     CertPrior := TFile.ReadAllBytes(CertFile)
@@ -453,7 +512,7 @@ begin
     TProcessManager.RunAndCaptureOutput(FPaths.MkcertExe, '-install', FPaths.MkcertDir, MkcertInstallOutput, 60000);
     if TProcessManager.RunAndCaptureOutput(
       FPaths.MkcertExe,
-      '-cert-file "' + CertFile + '" -key-file "' + KeyFile + '" "' + CommonName + '"',
+      '-cert-file "' + CertFile + '" -key-file "' + KeyFile + '"' + SanDnsArgs,
       FPaths.MkcertDir,
       MkcertOutput,
       30000) and FileExists(CertFile) and FileExists(KeyFile) then
@@ -487,12 +546,20 @@ begin
     Exit;
   end;
 
+  OpenSslConf := TPath.Combine(FPaths.ApacheConfDir, 'openssl.cnf');
+  if not FileExists(OpenSslConf) then
+    OpenSslConf := TPath.Combine(FPaths.ApacheBinDir, 'openssl.cnf');
+  OpenSslArgs := 'req -x509 -nodes -days 365 -newkey rsa:2048 ';
+  if FileExists(OpenSslConf) then
+    OpenSslArgs := OpenSslArgs + '-config "' + OpenSslConf + '" ';
+  OpenSslArgs := OpenSslArgs +
+    '-subj "/CN=' + CommonName + '" ' +
+    '-addext "subjectAltName=' + OpenSslSan + '" ' +
+    '-keyout "' + KeyFile + '" ' +
+    '-out "' + CertFile + '"';
   OpenSslSucceeded := TProcessManager.RunAndCaptureOutput(
     OpenSslExe,
-    'req -x509 -nodes -days 365 -newkey rsa:2048 ' +
-    '-subj "/CN=' + CommonName + '" ' +
-    '-keyout "' + KeyFile + '" ' +
-    '-out "' + CertFile + '"',
+    OpenSslArgs,
     FPaths.SslDir,
     CommandOutput,
     120000);
@@ -513,6 +580,10 @@ begin
     else
       Result.Message := OpenSslError;
     AppendPreserveError;
+  end;
+  finally
+    AliasParts.Free;
+    SanList.Free;
   end;
 end;
 

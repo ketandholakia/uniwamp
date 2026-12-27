@@ -189,7 +189,6 @@ begin
   Result.WwwDir := TPath.Combine(Root, 'www');
   Result.VHostsDir := Result.WwwDir;
   Result.SslDir := TPath.Combine(Root, 'ssl');
-  Result.StateFile := TPath.Combine(Result.ConfigDir, 'state.json');
   Result.AppConfigFile := TPath.Combine(Result.ConfigDir, 'uniwamp.json');
   Result.ApacheTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd.conf.tpl');
   Result.ApacheSslTemplateFile := TPath.Combine(Result.TemplatesDir, 'httpd-ssl.conf.tpl');
@@ -980,6 +979,7 @@ end;
 procedure TestAddVHostNormalizesAliasesAndGeneratesConfig;
 var
   RootDir: string;
+  HostsFile: string;
   Paths: TAppPaths;
   Config: TUniWampConfig;
   Runtime: TUniWampRuntime;
@@ -993,6 +993,9 @@ begin
     Paths := BuildPaths(RootDir);
     EnsurePortableLayout(Paths);
     TTemplateRenderer.EnsureDefaultTemplates(Paths);
+    HostsFile := TPath.Combine(RootDir, 'hosts');
+    TFile.WriteAllText(HostsFile, '127.0.0.1 localhost' + sLineBreak, TEncoding.ASCII);
+    SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', PChar(HostsFile));
     Config := TUniWampConfig.Create;
     try
       Config.SetDefaults(Paths);
@@ -1021,6 +1024,7 @@ begin
       end;
     finally
       Config.Free;
+      SetEnvironmentVariable('UNIWAMP_HOSTS_FILE', nil);
     end;
   finally
     TDirectory.Delete(RootDir, True);

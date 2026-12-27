@@ -290,7 +290,6 @@ begin
   Result.LogsDir := TPath.Combine(Root, 'logs');
   Result.UpdatesDir := TPath.Combine(Root, 'updates');
   Result.AppConfigFile := TPath.Combine(Result.ConfigDir, 'uniwamp.json');
-  Result.StateFile := TPath.Combine(Result.ConfigDir, 'state.json');
   TDirectory.CreateDirectory(Result.ConfigDir);
   TDirectory.CreateDirectory(Result.GeneratedConfigDir);
   TDirectory.CreateDirectory(Result.TemplatesDir);

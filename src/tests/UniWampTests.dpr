@@ -37,6 +37,7 @@ uses
   Test.UniWamp.DatabaseBackupService in 'Test.UniWamp.DatabaseBackupService.pas',
   Test.UniWamp.Secrets in 'Test.UniWamp.Secrets.pas',
   Test.UniWamp.MariaDbAuth in 'Test.UniWamp.MariaDbAuth.pas',
+  Test.UniWamp.FreeFileSyncBatchWriter in 'Test.UniWamp.FreeFileSyncBatchWriter.pas',
   Test.UniWamp.BR04Support in 'Test.UniWamp.BR04Support.pas',
   Test.UniWamp.ServiceOwnership in 'Test.UniWamp.ServiceOwnership.pas',
   Test.UniWamp.ServiceLifecycle in 'Test.UniWamp.ServiceLifecycle.pas',

@@ -36,10 +36,33 @@ procedure AtomicWriteTextFile(const FileName, Content: string; Encoding: TEncodi
 procedure AtomicReplaceFile(const SourceFileName, TargetFileName: string;
   const BackupFileName: string = '');
 
+// UTF-8 without BOM. Generated stack config files (httpd.conf, php.ini,
+// mariadb.ini, env.bat) must not carry a BOM.
+function UTF8NoBom: TEncoding;
+
 implementation
 
 uses
   System.IOUtils;
+
+type
+  TUTF8NoBomEncoding = class(TUTF8Encoding)
+  public
+    function GetPreamble: TBytes; override;
+  end;
+
+var
+  GUTF8NoBomEncoding: TUTF8NoBomEncoding;
+
+function TUTF8NoBomEncoding.GetPreamble: TBytes;
+begin
+  Result := nil;
+end;
+
+function UTF8NoBom: TEncoding;
+begin
+  Result := GUTF8NoBomEncoding;
+end;
 
 function TryDeleteQuietly(const FileName: string; out CleanupError: string): Boolean;
 begin
@@ -209,4 +232,7 @@ end;
 
 initialization
   ResetAtomicFilePlatformToDefaults;
+  GUTF8NoBomEncoding := TUTF8NoBomEncoding.Create;
+finalization
+  GUTF8NoBomEncoding.Free;
 end.

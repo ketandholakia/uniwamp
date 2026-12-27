@@ -46,8 +46,6 @@ type
     function HasRequiredApacheVisualCRuntime(out ErrorMessage: string): Boolean;
     function HasAppLocalApacheVisualCRuntime(out ErrorMessage: string): Boolean;
     class function ReadPeMachineType(const FileName: string; out Machine: Word): Boolean;
-    function PushPhpRuntimeToPath(const PhpDir: string; out OldPath: string): Boolean;
-    procedure RestorePath(const OldPath: string);
     function ValidateApachePorts(out ErrorMessage: string): Boolean;
     function ValidateApacheConfiguration(out ErrorMessage: string): Boolean;
     function WaitForApacheStartup(const ProcessId: Cardinal; out ErrorMessage: string;
@@ -363,28 +361,6 @@ begin
   Result := False;
 end;
 
-function TApacheManager.PushPhpRuntimeToPath(const PhpDir: string; out OldPath: string): Boolean;
-var
-  NewPath: string;
-begin
-  OldPath := GetEnvironmentVariable('PATH');
-  Result := Trim(PhpDir) <> '';
-  if not Result then
-    Exit;
-
-  NewPath := PhpDir;
-  if DirectoryExists(TPath.Combine(PhpDir, 'ext')) then
-    NewPath := NewPath + ';' + TPath.Combine(PhpDir, 'ext');
-  if Trim(OldPath) <> '' then
-    NewPath := NewPath + ';' + OldPath;
-  Result := SetEnvironmentVariable('PATH', PChar(NewPath));
-end;
-
-procedure TApacheManager.RestorePath(const OldPath: string);
-begin
-  SetEnvironmentVariable('PATH', PChar(OldPath));
-end;
-
 function TApacheManager.ValidateApachePorts(out ErrorMessage: string): Boolean;
 var
   ApacheRunningNow: Boolean;
@@ -541,7 +517,7 @@ var
   StartResult: TProcessStartResult;
   ErrorMessage: string;
   VHostManager: TVHostManager;
-  OldPath: string;
+  EnvBlock: string;
   ProcessRetained: Boolean;
 begin
   if FConfig.ApacheRunning and not IsRunning then
@@ -612,21 +588,25 @@ begin
     Exit;
   end;
   AppendTextToLogFile(TPath.Combine(FPaths.LogsDir, 'apache-error.log'), 'Starting Apache: ' + ApacheExe);
-  if not PushPhpRuntimeToPath(SelectedPhpDir, OldPath) then
+  if Trim(SelectedPhpDir) = '' then
   begin
     FailApacheStart('Unable to prepare PHP runtime environment for Apache.');
     Result.Success := False;
     Result.Message := 'Unable to prepare PHP runtime environment for Apache.';
     Exit;
   end;
-  try
-    StartResult := TProcessManager.StartDetached(
-      ApacheExe,
-      '-f "' + FPaths.ApacheHttpdConfFile + '"',
-      FPaths.ApacheBinDir);
-  finally
-    RestorePath(OldPath);
-  end;
+  // Prepend the PHP runtime to the child's environment only; the global PATH of
+  // this process is never mutated (thread-safety).
+  EnvBlock := TProcessManager.BuildEnvironmentWithPrependedPath([
+    SelectedPhpDir,
+    TPath.Combine(SelectedPhpDir, 'ext')
+  ]);
+  StartResult := TProcessManager.StartDetached(
+    ApacheExe,
+    '-f "' + FPaths.ApacheHttpdConfFile + '"',
+    FPaths.ApacheBinDir,
+    EnvBlock,
+    True);
 
   Result.Success := StartResult.Success;
   if StartResult.Success then

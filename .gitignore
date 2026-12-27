@@ -127,3 +127,10 @@ PORTABILITY_REMEDIATION_VERIFICATION.md
 config/uniwamp.json.bak-cssfix
 src/src.zip
 src/tmpbuild/
+# Local secrets, build artifacts, and backups
+# ============================================================
+config/secrets/
+src/secrets/
+config/*.bak*
+tmp/runtime-state.json
+tmp/ffs/

@@ -4,6 +4,8 @@ interface
 
 uses
   Winapi.Windows,
+  Winapi.ShellAPI,
+  System.StrUtils,
   System.SysUtils,
   System.Classes,
   System.IOUtils,
@@ -36,6 +38,7 @@ type
     FWriteOverride: THostsFileWriteProc;
     FRestoreWriteOverride: THostsFileWriteProc;
     function ReadRawHosts(out Raw: string; out Exists: Boolean): Boolean;
+    function TryWriteElevated(const Bytes: TBytes; out ErrorMessage: string): Boolean;
     function AnalyzeManagedRegion(const Raw: string; out HadManagedBlock: Boolean;
       out ManagedBlock, Prefix, Suffix, Malformed: string): Boolean;
   public
@@ -52,6 +55,8 @@ type
     function RestoreManagedRegion(const PriorState, WrittenState: THostsManagedRegionState;
       out Conflict: Boolean; out ErrorMessage: string): Boolean;
   end;
+
+function CanWriteHostsTarget(const HostsPath: string): Boolean;
 
 implementation
 
@@ -83,6 +88,142 @@ begin
   Result := TPath.Combine(SystemRoot, 'System32\drivers\etc\hosts');
 end;
 
+function CanWriteHostsTarget(const HostsPath: string): Boolean;
+var
+  Handle: THandle;
+  ParentDir: string;
+  ProbeFile: string;
+  GuidVal: TGUID;
+begin
+  Result := False;
+  if Trim(HostsPath) = '' then
+    Exit;
+
+  if FileExists(HostsPath) then
+  begin
+    Handle := CreateFileW(
+      PChar(HostsPath),
+      GENERIC_WRITE,
+      FILE_SHARE_READ or FILE_SHARE_WRITE,
+      nil,
+      OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL,
+      0);
+    if Handle <> INVALID_HANDLE_VALUE then
+    begin
+      CloseHandle(Handle);
+      Result := True;
+    end;
+    Exit;
+  end;
+
+  ParentDir := ExtractFileDir(HostsPath);
+  if (ParentDir = '') or not TDirectory.Exists(ParentDir) then
+    Exit;
+
+  CreateGUID(GuidVal);
+  ProbeFile := TPath.Combine(ParentDir,
+    '.uniwamp-write-probe-' + GUIDToString(GuidVal).Replace('{', '').Replace('}', '') + '.tmp');
+  Handle := CreateFileW(
+    PChar(ProbeFile),
+    GENERIC_WRITE,
+    0,
+    nil,
+    CREATE_NEW,
+    FILE_ATTRIBUTE_TEMPORARY or FILE_FLAG_DELETE_ON_CLOSE,
+    0);
+  if Handle <> INVALID_HANDLE_VALUE then
+  begin
+    CloseHandle(Handle);
+    Result := True;
+  end;
+end;
+
+function TryElevatedHostsSync(const TempHostsFile: string; out ErrorMessage: string): Boolean;
+var
+  SEI: TShellExecuteInfo;
+  ExitCode: DWORD;
+  WaitRes: DWORD;
+  LastErr: DWORD;
+begin
+  Result := False;
+  ErrorMessage := '';
+  if not SameText(ExtractFileName(ParamStr(0)), 'UniWamp.exe') then
+  begin
+    ErrorMessage := 'Elevated hosts sync is only available from UniWamp.exe.';
+    Exit;
+  end;
+  ZeroMemory(@SEI, SizeOf(SEI));
+  SEI.cbSize := SizeOf(SEI);
+  SEI.fMask := SEE_MASK_NOCLOSEPROCESS;
+  SEI.lpVerb := 'runas';
+  SEI.lpFile := PChar(ParamStr(0));
+  SEI.lpParameters := PChar('--sync-hosts "' + TempHostsFile + '"');
+  SEI.nShow := SW_HIDE;
+  if not ShellExecuteEx(@SEI) then
+  begin
+    LastErr := GetLastError;
+    if LastErr = ERROR_CANCELLED then
+      ErrorMessage := 'Hosts file update was cancelled at the UAC prompt.'
+    else
+      ErrorMessage := SysErrorMessage(LastErr);
+    Exit;
+  end;
+  try
+    if SEI.hProcess = 0 then
+    begin
+      ErrorMessage := 'Elevated hosts sync did not return a process handle.';
+      Exit;
+    end;
+    WaitRes := WaitForSingleObject(SEI.hProcess, 30000);
+    if WaitRes <> WAIT_OBJECT_0 then
+    begin
+      ErrorMessage := 'Elevated hosts sync timed out.';
+      Exit;
+    end;
+    if not GetExitCodeProcess(SEI.hProcess, ExitCode) or (ExitCode <> 0) then
+    begin
+      ErrorMessage := Format('Elevated hosts sync failed with exit code %d.', [ExitCode]);
+      Exit;
+    end;
+    Result := True;
+  finally
+    if SEI.hProcess <> 0 then
+      CloseHandle(SEI.hProcess);
+  end;
+end;
+
+function THostsFileService.TryWriteElevated(const Bytes: TBytes; out ErrorMessage: string): Boolean;
+var
+  TempHostsFile: string;
+  ElevError: string;
+  GuidVal: TGUID;
+begin
+  Result := False;
+  ErrorMessage := '';
+  CreateGUID(GuidVal);
+  TempHostsFile := TPath.Combine(FPaths.TmpDir,
+    'hosts-sync-' + GUIDToString(GuidVal).Replace('{', '').Replace('}', '') + '.tmp');
+  try
+    EnsureDirectory(FPaths.TmpDir);
+    AtomicWriteBytesFile(TempHostsFile, Bytes, '');
+    if TryElevatedHostsSync(TempHostsFile, ElevError) then
+    begin
+      FConfig.LastHostsSyncStatus := 'Hosts synced (elevated)';
+      Result := True;
+      Exit;
+    end;
+    FConfig.LastHostsSyncStatus := 'Hosts update requires Administrator';
+    if ElevError = 'Hosts file update was cancelled at the UAC prompt.' then
+      ErrorMessage := ElevError
+    else
+      ErrorMessage := 'Hosts file update failed: ' + ElevError;
+  finally
+    if FileExists(TempHostsFile) then
+      TFile.Delete(TempHostsFile);
+  end;
+end;
+
 function THostsFileService.ReadRawHosts(out Raw: string; out Exists: Boolean): Boolean;
 var
   Bytes: TBytes;
@@ -111,6 +252,8 @@ begin
       if Trim(Entry.ServerName) <> '' then
       begin
         ManagedHostLine := '127.0.0.1 ' + Trim(Entry.ServerName);
+        if Trim(Entry.ServerAliases) <> '' then
+          ManagedHostLine := ManagedHostLine + ' ' + Trim(Entry.ServerAliases);
         if ManagedHosts.IndexOf(ManagedHostLine) < 0 then
           ManagedHosts.Add(ManagedHostLine);
       end;
@@ -133,6 +276,7 @@ var
   Raw, Updated, Block, CurrentRaw, DetectedEol: string;
   Exists, CurrentExists: Boolean;
   Bytes: TBytes;
+  CanElevate, WriteStarted: Boolean;
   Index, LineStart, MarkerPos, BeginCount, EndCount: Integer;
   BeginLineStart, EndLineStart, EndLineEnd: Integer;
   ContentEnd, MarkerLen: Integer;
@@ -149,7 +293,11 @@ var
 
   function IsAccessDenied(const E: Exception): Boolean;
   begin
-    Result := (E is EOSError) and (EOSError(E).ErrorCode = ERROR_ACCESS_DENIED);
+    Result :=
+      ((E is EOSError) and (EOSError(E).ErrorCode = ERROR_ACCESS_DENIED)) or
+      (((E is EFCreateError) or (E is EInOutError) or (E is EOSError)) and
+        ((GetLastError = ERROR_ACCESS_DENIED) or
+         (Pos('access is denied', LowerCase(E.Message)) > 0)));
   end;
 
   procedure MarkMalformed(const Reason: string);
@@ -161,6 +309,11 @@ begin
   Result := False;
   ErrorMessage := '';
   Malformed := '';
+  WriteStarted := False;
+  // Elevation (UAC) is only for the real system hosts file, never for test
+  // overrides or an explicit UNIWAMP_HOSTS_FILE target.
+  CanElevate := (FHostsFilePathOverride = '') and not Assigned(FWriteOverride) and
+    (Trim(GetEnvironmentVariable('UNIWAMP_HOSTS_FILE')) = '');
   try
     if not ReadRawHosts(Raw, Exists) then
       Exit;
@@ -305,6 +458,12 @@ begin
     end;
 
     Bytes := BinaryStringToBytes(Updated);
+    if CanElevate and not CanWriteHostsTarget(HostsFilePath) then
+    begin
+      Result := TryWriteElevated(Bytes, ErrorMessage);
+      Exit;
+    end;
+    WriteStarted := True;
     if Assigned(FWriteOverride) then
       FWriteOverride(HostsFilePath, Bytes, '')
     else
@@ -315,6 +474,11 @@ begin
   except
     on E: Exception do
     begin
+      if WriteStarted and CanElevate and IsAccessDenied(E) then
+      begin
+        Result := TryWriteElevated(Bytes, ErrorMessage);
+        Exit;
+      end;
       if IsAccessDenied(E) then
       begin
         FConfig.LastHostsSyncStatus := 'Hosts update requires Administrator';
